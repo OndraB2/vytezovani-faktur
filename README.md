@@ -1,0 +1,93 @@
+# Vytěžování faktur (lokální IDP s Human-in-the-Loop)
+
+Prototyp lokální aplikace, která z přijaté faktury (PDF, JPG, PNG) vytěží strukturovaná data, nechá je zkontrolovat a opravit člověkem vedle náhledu dokumentu a po schválení vygeneruje validní JSON.
+
+## Jak to funguje
+
+1. **Nahrání** – soubor se ověří (přípona + magic bytes, max. 20 MB) a uloží do `data/<uuid>/`.
+2. **Extrakce textu a struktury** – [Docling](https://github.com/docling-project/docling) provede analýzu layoutu (nadpisy, bloky, tabulky) a OCR (EasyOCR, čeština + angličtina). Výstupem je Markdown se zachovanými tabulkami.
+3. **Sémantické parsování** – LLM převede text na strukturu podle JSON schématu:
+   - **Ollama (výchozí)** – lokální model, data neopouštějí počítač.
+   - **OpenAI (volitelně)** – jen pokud je v `.env` nastaven `OPENAI_API_KEY` **a** uživatel v UI výslovně souhlasí. Odesílá se pouze rozpoznaný text, ne originální soubor.
+4. **Validace** – deterministické kontroly: kontrolní součet IČO, formát DIČ (a shoda s IČO), splatnost ≥ vystavení, počet × cena = řádek, součet řádků vs. celková částka, ISO kód měny, povinná pole.
+5. **Kontrola člověkem** – vlevo náhled dokumentu, vpravo editovatelný formulář a tabulka položek. Problémová pole jsou zvýrazněna a validace běží průběžně při úpravách.
+6. **Schválení a export** – po schválení se uloží `approved.json` a je ke stažení.
+
+Vytěžovaná pole: IČO a DIČ dodavatele, číslo faktury, datum vystavení a splatnosti, celková částka a měna, řádkové položky (název, počet, jednotková cena, celkem).
+
+## Instalace
+
+Požadavky: Python 3.10+, [Ollama](https://ollama.com) se staženým modelem.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env          # případně upravit model / doplnit OpenAI klíč
+ollama pull qwen2.5:3b        # výchozí model; přesnější je např. qwen2.5:7b nebo llama3.1
+```
+
+Při prvním zpracování dokumentu Docling stáhne modely pro layout a OCR (~stovky MB). Poté aplikace funguje zcela offline; stahování lze zakázat nastavením `HF_HUB_OFFLINE=1`.
+
+## Spuštění
+
+```bash
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010
+```
+
+Otevřete <http://127.0.0.1:8010>. API dokumentace: <http://127.0.0.1:8010/api/docs>.
+
+## Testy
+
+```bash
+.venv/bin/pytest
+.venv/bin/python tests/make_sample_invoice.py   # vygeneruje ukázkovou fakturu do tests/fixtures/
+```
+
+## Formát exportu
+
+```json
+{
+  "schema_version": "1.0",
+  "document_id": "…uuid…",
+  "source_filename": "faktura.pdf",
+  "approved_at": "2025-03-05T10:12:00Z",
+  "extraction": { "provider": "ollama", "model": "qwen2.5:3b" },
+  "invoice": {
+    "supplier_ico": "12345679",
+    "supplier_dic": "CZ12345679",
+    "invoice_number": "FV-2025-0042",
+    "issue_date": "2025-03-03",
+    "due_date": "2025-03-17",
+    "total_amount": "35090",
+    "currency": "CZK",
+    "line_items": [
+      { "name": "Licence software (roční)", "quantity": "1", "unit_price": "12000", "total": "12000" }
+    ]
+  }
+}
+```
+
+Částky jsou serializovány jako řetězce (přesná desetinná čísla, bez chyb plovoucí čárky), data ve formátu ISO 8601.
+
+## Bezpečnost
+
+- Server naslouchá pouze na `127.0.0.1`.
+- Výchozí zpracování je plně lokální (Docling + Ollama). Cloud vyžaduje klíč v `.env` i souhlas při každém spuštění.
+- Dokumenty se ukládají do `data/` (práva `700`) pod náhodnými UUID, nikdy pod jménem od uživatele; složka není servírována staticky.
+- Logy obsahují jen ID dokumentů a stavy, nikoli obsah faktur.
+- Dokument lze kdykoli smazat (tlačítko „Smazat“ / `DELETE /api/documents/{id}`).
+
+## Struktura
+
+```
+app/
+  main.py        FastAPI – API endpointy a statické UI
+  config.py      nastavení (.env)
+  schema.py      Pydantic modely (Invoice, export, schéma pro LLM)
+  extraction.py  Docling – layout + OCR → Markdown
+  llm.py         Ollama / OpenAI provider
+  validation.py  business kontroly
+  storage.py     lokální úložiště dokumentů
+static/          UI (HTML/CSS/JS, bez build kroku)
+tests/           unit testy a generátor ukázkové faktury
+```
