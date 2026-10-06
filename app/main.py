@@ -85,10 +85,12 @@ def process_document(doc_id: str, provider: str) -> None:
         md = storage.load_markdown(doc_id)
         if md is None:
             log.info("doc %s: running layout/OCR extraction", doc_id)
-            md = extract_markdown(storage.original_path(meta))
+            md, ocr = extract_markdown(storage.original_path(meta))
             storage.save_markdown(doc_id, md)
+            storage.save_ocr_quality(doc_id, ocr)
         log.info("doc %s: semantic parsing via %s", doc_id, provider)
-        invoice, info, run_id = extract_invoice(md, provider, doc_id)
+        invoice, info, confidence, run_id = extract_invoice(md, provider, doc_id, storage.load_ocr_quality(doc_id))
+        storage.save_confidence(doc_id, confidence)
         storage.save_llm_output(doc_id, invoice)
         storage.save_draft(doc_id, invoice)
         meta.status, meta.extraction, meta.langsmith_run_id = "parsed", info, run_id
@@ -173,6 +175,9 @@ def get_document(doc_id: str):
         "invoice": draft.model_dump(mode="json") if draft else None,
         "issues": [i.model_dump() for i in validate_invoice(draft)] if draft else [],
         "markdown": storage.load_markdown(doc_id),
+        # Confidence describes the model output; the UI compares against it to drop badges on edited fields.
+        "confidence": (c.model_dump() if (c := storage.load_confidence(doc_id)) else None),
+        "llm_output": (o.model_dump(mode="json") if (o := storage.load_llm_output(doc_id)) else None),
         "approved_at": approved.approved_at.isoformat() if approved else None,
     }
 

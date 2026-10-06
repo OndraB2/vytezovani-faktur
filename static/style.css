@@ -107,6 +107,20 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .field.warning .msg { color: var(--warn); }
 .field.error .msg { color: var(--err); }
 
+/* AI confidence */
+.field label { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
+.conf {
+  font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 10px; line-height: 17px;
+  cursor: help; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.conf.high { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.conf.medium { color: var(--warn); background: var(--warn-bg); }
+.conf.low { color: var(--err); background: var(--err-bg); }
+.conf.edited { color: var(--muted); background: transparent; font-weight: 400; }
+td.conf-medium input { box-shadow: inset 3px 0 0 var(--warn); }
+td.conf-low input { box-shadow: inset 3px 0 0 var(--err); }
+.conf-summary { font-size: 12px; margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
 .table-wrap { overflow-x: auto; }
 table.items { width: 100%; border-collapse: collapse; }
 table.items th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 4px; }

@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from .config import settings
+from .confidence import ConfidenceReport, OcrQuality
 from .schema import ExtractionInfo, ExportEnvelope, Invoice
 
 Status = Literal["uploaded", "processing", "parsed", "approved", "failed"]
@@ -76,6 +77,25 @@ def save_markdown(doc_id: str, md: str) -> None:
 def load_markdown(doc_id: str) -> str | None:
     p = _dir(doc_id) / "extracted.md"
     return p.read_text("utf-8") if p.is_file() else None
+
+
+def save_ocr_quality(doc_id: str, q: OcrQuality | None) -> None:
+    if q:
+        _write_json(_dir(doc_id) / "ocr_quality.json", q.model_dump_json(indent=2))
+
+
+def load_ocr_quality(doc_id: str) -> OcrQuality | None:
+    p = _dir(doc_id) / "ocr_quality.json"
+    return OcrQuality.model_validate_json(p.read_text("utf-8")) if p.is_file() else None
+
+
+def save_confidence(doc_id: str, report: ConfidenceReport) -> None:
+    _write_json(_dir(doc_id) / "confidence.json", report.model_dump_json(indent=2))
+
+
+def load_confidence(doc_id: str) -> ConfidenceReport | None:
+    p = _dir(doc_id) / "confidence.json"
+    return ConfidenceReport.model_validate_json(p.read_text("utf-8")) if p.is_file() else None
 
 
 def save_draft(doc_id: str, inv: Invoice) -> None:

@@ -11,6 +11,7 @@ feedback (per-field accuracy), which measures how well each model extracts.
 """
 
 import logging
+import warnings
 from functools import lru_cache
 from typing import Any
 
@@ -18,6 +19,9 @@ from .config import settings
 from .schema import Invoice
 
 log = logging.getLogger(__name__)
+
+# wrap_openai serializes OpenAI's parsed structured output and pydantic complains; harmless.
+warnings.filterwarnings("ignore", message="Pydantic serializer warnings", category=UserWarning)
 
 SCALAR_FIELDS = (
     "supplier_ico", "supplier_dic", "invoice_number", "issue_date", "due_date", "total_amount", "currency",
@@ -65,6 +69,15 @@ def current_run_id() -> str | None:
     return str(rt.id) if rt else None
 
 
+def annotate(metadata: dict[str, Any]) -> None:
+    """Attach metadata to the current run (no-op when not tracing)."""
+    from langsmith.run_helpers import get_current_run_tree
+
+    rt = get_current_run_tree()
+    if rt:
+        rt.add_metadata(metadata)
+
+
 def compare(llm: Invoice, approved: Invoice) -> tuple[float, list[str]]:
     """Share of fields the reviewer left unchanged, and the names of corrected fields."""
     a, b = llm.model_dump(mode="json"), approved.model_dump(mode="json")
@@ -87,12 +100,15 @@ def send_correction_feedback(run_id: str, llm: Invoice, approved: Invoice) -> No
     try:
         accuracy, corrected = compare(llm, approved)
         c = client()
+        session_id = c.read_project(project_name=settings.langsmith_project).id
         c.create_feedback(
-            run_id, key="field_accuracy", score=accuracy,
+            run_id, key="field_accuracy", score=accuracy, session_id=session_id,
             comment=("Opravená pole: " + ", ".join(corrected)) if corrected else "Bez oprav",
             correction=None if settings.langsmith_hide_content else approved.model_dump(mode="json"),
         )
-        c.create_feedback(run_id, key="approved_without_changes", score=not corrected)
+        c.create_feedback(
+            run_id, key="approved_without_changes", score=not corrected, session_id=session_id,
+        )
         c.flush()
     except Exception:  # noqa: BLE001
         log.warning("LangSmith feedback failed for run %s", run_id, exc_info=True)

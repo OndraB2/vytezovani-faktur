@@ -36,6 +36,15 @@ Při prvním zpracování dokumentu Docling stáhne modely pro layout a OCR (~st
 
 Otevřete <http://127.0.0.1:8010>. API dokumentace: <http://127.0.0.1:8010/api/docs>.
 
+## Jistota AI
+
+U každého vytěženého pole UI zobrazuje, nakolik si je systém hodnotou jistý (zelená ≥ 90 %, žlutá ≥ 60 %, červená níže). Skóre kombinuje dva nezávislé signály:
+
+- **Jistota modelu** – pravděpodobnosti tokenů (logprobs), které LLM pro hodnotu vygeneroval; rozhoduje nejslabší token (jedna nejistá číslice = nejisté celé IČO). Funguje pro Ollamu i OpenAI.
+- **Ověření v dokumentu** – zda se hodnota (po normalizaci formátů čísel, dat, měny) skutečně vyskytuje v rozpoznaném textu. Pokud ne, skóre se sníží ×0,65 – odhalí to halucinace i chyby OCR.
+
+Nahoře je průměrná jistota, počet hodnot k ověření a kvalita rozpoznání z Doclingu. Barva souhrnu odpovídá nejméně jistému poli. Po ruční úpravě se u pole místo skóre zobrazí „upraveno“. Prázdné hodnoty skóre nemají (chybějící údaje hlásí validace). Pokud je zapnutý LangSmith, ukládá se `confidence_overall` do metadat běhu – s feedbackem z oprav lze ověřit, jak dobře jistota předpovídá chyby.
+
 ## Monitoring (LangSmith, volitelné)
 
 V `.env` nastavte `LANGSMITH_TRACING=true` a `LANGSMITH_API_KEY`. Pak:

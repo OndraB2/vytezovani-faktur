@@ -5,12 +5,14 @@ is a cloud opt-in: it receives only the extracted text, never the original file.
 """
 
 import logging
+from dataclasses import dataclass
 
 import httpx
 from langsmith import traceable
 from pydantic import ValidationError
 
 from . import tracing
+from .confidence import ConfidenceReport, OcrQuality, build_report, model_probabilities
 from .config import settings
 from .schema import ExtractionInfo, Invoice, InvoiceLLM, from_llm
 
@@ -36,14 +38,26 @@ def _user_prompt(markdown: str) -> str:
     return f"Text faktury:\n\n{markdown}"
 
 
+def _without_logprobs(outputs: dict) -> dict:
+    """Keep traces readable: per-token logprobs are summarized in the confidence report instead."""
+    return {k: v for k, v in outputs.items() if k != "logprobs"}
+
+
+@dataclass
+class RawExtraction:
+    invoice: Invoice
+    content: str  # the JSON exactly as generated — needed to map tokens to fields
+    logprobs: list[dict]
+
+
 class OllamaProvider:
     name = "ollama"
 
     def __init__(self, model: str | None = None):
         self.model = model or settings.ollama_model
 
-    @traceable(name="ollama_chat", run_type="llm")
-    def _chat(self, messages: list[dict]) -> str:
+    @traceable(name="ollama_chat", run_type="llm", process_outputs=_without_logprobs)
+    def _chat(self, messages: list[dict]) -> dict:
         resp = httpx.post(
             f"{settings.ollama_url}/api/chat",
             json={
@@ -51,14 +65,16 @@ class OllamaProvider:
                 "messages": messages,
                 "format": InvoiceLLM.model_json_schema(),
                 "stream": False,
+                "logprobs": True,
                 "options": {"temperature": 0, "num_ctx": 8192},
             },
             timeout=settings.ollama_timeout_s,
         )
         resp.raise_for_status()
-        return resp.json()["message"]["content"]
+        data = resp.json()
+        return {"content": data["message"]["content"], "logprobs": data.get("logprobs") or []}
 
-    def extract(self, markdown: str) -> Invoice:
+    def extract(self, markdown: str) -> RawExtraction:
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": _user_prompt(markdown)},
@@ -66,8 +82,10 @@ class OllamaProvider:
         content = ""
         for attempt in range(2):
             try:
-                content = self._chat(messages)
-                return from_llm(InvoiceLLM.model_validate_json(content))
+                out = self._chat(messages)
+                content = out["content"]
+                parsed = from_llm(InvoiceLLM.model_validate_json(content))
+                return RawExtraction(parsed, content, out["logprobs"])
             except ValidationError as e:
                 log.warning("Ollama output failed validation (attempt %d)", attempt + 1)
                 messages += [
@@ -92,7 +110,7 @@ class OpenAIProvider:
         self.client = wrap_openai(OpenAI(api_key=settings.openai_api_key))
         self.model = model or settings.openai_model
 
-    def extract(self, markdown: str) -> Invoice:
+    def extract(self, markdown: str) -> RawExtraction:
         from openai import OpenAIError
 
         try:
@@ -103,13 +121,19 @@ class OpenAIProvider:
                     {"role": "user", "content": _user_prompt(markdown)},
                 ],
                 response_format=InvoiceLLM,
+                logprobs=True,
             )
         except OpenAIError as e:
             raise ExtractionError(f"Chyba OpenAI API: {e}") from e
-        msg = completion.choices[0].message
+        choice = completion.choices[0]
+        msg = choice.message
         if msg.refusal or msg.parsed is None:
             raise ExtractionError(f"OpenAI odmítl/nevrátil výsledek: {msg.refusal}")
-        return from_llm(msg.parsed)
+        logprobs = [
+            {"token": t.token, "logprob": t.logprob, "bytes": t.bytes}
+            for t in (choice.logprobs.content if choice.logprobs and choice.logprobs.content else [])
+        ]
+        return RawExtraction(from_llm(msg.parsed), msg.content or "", logprobs)
 
 
 def get_provider(name: str):
@@ -121,16 +145,19 @@ def get_provider(name: str):
 
 
 @traceable(name="extract_invoice", run_type="chain")
-def _traced_extract(p, markdown: str) -> tuple[Invoice, str | None]:
-    return p.extract(markdown), tracing.current_run_id()
+def _traced_extract(p, markdown: str, ocr: OcrQuality | None) -> tuple[Invoice, ConfidenceReport, str | None]:
+    raw = p.extract(markdown)
+    report = build_report(raw.invoice, markdown, model_probabilities(raw.content, raw.logprobs), ocr)
+    tracing.annotate({"confidence_overall": report.overall})
+    return raw.invoice, report, tracing.current_run_id()
 
 
 def extract_invoice(
-    markdown: str, provider: str, doc_id: str | None = None,
-) -> tuple[Invoice, ExtractionInfo, str | None]:
-    """Returns the invoice, provider info and the LangSmith run id (None when not traced)."""
+    markdown: str, provider: str, doc_id: str | None = None, ocr: OcrQuality | None = None,
+) -> tuple[Invoice, ExtractionInfo, ConfidenceReport, str | None]:
+    """Returns the invoice, provider info, confidence report and the LangSmith run id (None when not traced)."""
     p = get_provider(provider)
     meta = {"document_id": doc_id, "provider": p.name, "model": p.model}
     with tracing.trace_context(p.name, meta):
-        invoice, run_id = _traced_extract(p, markdown)
-    return invoice, ExtractionInfo(provider=p.name, model=p.model), run_id
+        invoice, report, run_id = _traced_extract(p, markdown, ocr)
+    return invoice, ExtractionInfo(provider=p.name, model=p.model), report, run_id

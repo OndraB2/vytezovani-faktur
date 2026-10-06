@@ -9,6 +9,7 @@ import threading
 from functools import lru_cache
 from pathlib import Path
 
+from .confidence import OcrQuality, ocr_quality
 from .config import settings
 
 _lock = threading.Lock()
@@ -39,8 +40,9 @@ def _converter():
     )
 
 
-def extract_markdown(path: Path) -> str:
+def extract_markdown(path: Path) -> tuple[str, OcrQuality | None]:
+    """Returns the Markdown and Docling's quality report for the conversion."""
     # Docling models are not guaranteed thread-safe; serialize conversions.
     with _lock:
         result = _converter().convert(str(path))
-    return result.document.export_to_markdown()
+    return result.document.export_to_markdown(), ocr_quality(getattr(result, "confidence", None))

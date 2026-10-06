@@ -137,7 +137,7 @@ function renderDoc(doc) {
 
   fillForm(doc.invoice);
   $("#raw-text").textContent = doc.markdown || "";
-  showIssues(doc.issues);
+  showIssues(doc.issues); // also refreshes confidence badges
 
   const approved = meta.status === "approved";
   $("#form-fields").disabled = approved;
@@ -220,12 +220,111 @@ function showIssues(issues) {
     msg.textContent = msg.textContent ? `${msg.textContent}; ${iss.message}` : iss.message;
   }
   $("#items-msg").textContent = itemMsgs.join(" · ");
+  showConfidence();
 
   const errors = issues.filter((i) => i.level === "error").length;
   const warnings = issues.length - errors;
   $("#issue-summary").textContent = issues.length
     ? `${errors} chyb, ${warnings} upozornění — zkontrolujte zvýrazněná pole`
     : "Bez nalezených problémů";
+}
+
+// --- AI confidence ------------------------------------------------------------
+
+const OCR_GRADES = { excellent: "výborná", good: "dobrá", fair: "průměrná", poor: "špatná" };
+const pct = (x) => `${Math.round(x * 100)} %`;
+const confLevel = (x) => (x >= 0.9 ? "high" : x >= 0.6 ? "medium" : "low");
+
+function confTooltip(c) {
+  const parts = [];
+  if (c.model_prob != null) parts.push(`Jistota modelu: ${pct(c.model_prob)}`);
+  parts.push(c.grounded ? "Hodnota nalezena v textu dokumentu" : "Hodnotu nelze ověřit v rozpoznaném textu — zkontrolujte");
+  return parts.join("\n");
+}
+
+// Confidence describes the model's output, so it only applies while the value is unedited.
+function unchanged(path, current) {
+  const parts = path.split(".");
+  let v = state.doc?.llm_output;
+  for (const p of parts) v = v?.[p];
+  return String(v ?? "") === String(current ?? "");
+}
+
+function showConfidence() {
+  const report = state.doc?.confidence;
+  const fields = report?.fields || {};
+  const current = collectForm();
+  let uncertain = 0;
+  let worst = "high";
+  const note = (lvl) => {
+    if (lvl === "high") return;
+    uncertain++;
+    if (lvl === "low" || worst === "high") worst = lvl;
+  };
+
+  for (const f of FIELDS) {
+    const label = document.querySelector(`.field[data-field="${f}"] label`);
+    let badge = label.querySelector(".conf");
+    const c = fields[f];
+    if (!c) { badge?.remove(); continue; }
+    if (!badge) {
+      badge = document.createElement("span");
+      label.append(badge);
+    }
+    if (unchanged(f, current[f])) {
+      const lvl = confLevel(c.score);
+      note(lvl);
+      badge.className = `conf ${lvl}`;
+      badge.textContent = pct(c.score);
+      badge.title = confTooltip(c);
+    } else {
+      badge.className = "conf edited";
+      badge.textContent = "upraveno";
+      badge.title = "Hodnotu upravil člověk";
+    }
+  }
+
+  [...$("#items-body").rows].forEach((row, i) => {
+    for (const input of row.querySelectorAll("input")) {
+      const td = input.closest("td");
+      td.classList.remove("conf-medium", "conf-low");
+      const path = `line_items.${i}.${input.dataset.k}`;
+      const c = fields[path];
+      if (!c || !unchanged(path, current.line_items[i]?.[input.dataset.k])) {
+        if (!td.classList.contains("warning") && !td.classList.contains("error")) input.title = "";
+        continue;
+      }
+      const lvl = confLevel(c.score);
+      if (lvl !== "high") td.classList.add(`conf-${lvl}`);
+      note(lvl);
+      if (!td.classList.contains("warning") && !td.classList.contains("error")) input.title = `${pct(c.score)} — ${confTooltip(c)}`;
+    }
+  });
+
+  const box = $("#confidence-summary");
+  box.hidden = !report;
+  if (!report) return;
+  box.replaceChildren();
+  if (report.overall != null) {
+    const b = document.createElement("span");
+    // Colour follows the weakest unedited field, so an average can't hide a doubtful value.
+    b.className = `conf ${worst}`;
+    b.textContent = `Jistota AI ${pct(report.overall)}`;
+    b.title = "Průměrná jistota vytěžených polí (pravděpodobnost modelu × ověření v textu dokumentu).\nBarva odpovídá nejméně jistému poli.";
+    box.append(b);
+  }
+  const info = [];
+  if (uncertain) info.push(`${uncertain} ${uncertain === 1 ? "hodnota" : uncertain < 5 ? "hodnoty" : "hodnot"} k ověření`);
+  if (report.ocr?.grade && OCR_GRADES[report.ocr.grade]) {
+    const score = report.ocr.ocr_score ?? report.ocr.mean_score;
+    info.push(`kvalita rozpoznání: ${OCR_GRADES[report.ocr.grade]}${score != null ? ` (${pct(score)})` : ""}`);
+  }
+  if (info.length) {
+    const t = document.createElement("span");
+    t.className = "muted";
+    t.textContent = info.join(" · ");
+    box.append(t);
+  }
 }
 
 function scheduleValidate() {
@@ -293,7 +392,10 @@ $("#items-body").addEventListener("click", (e) => {
   }
 });
 
-$("#invoice-form").addEventListener("input", scheduleValidate);
+$("#invoice-form").addEventListener("input", () => {
+  scheduleValidate();
+  showConfidence();
+});
 
 $("#btn-save").addEventListener("click", async () => {
   try {
