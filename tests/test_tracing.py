@@ -1,0 +1,76 @@
+import pytest
+
+from app import tracing
+from app.config import settings
+from app.schema import Invoice
+
+
+@pytest.fixture
+def ls_settings(monkeypatch):
+    def apply(**kw):
+        defaults = dict(langsmith_tracing=True, langsmith_api_key="k", langsmith_trace_local=False)
+        defaults.update(kw)
+        for k, v in defaults.items():
+            monkeypatch.setattr(settings, k, v)
+    return apply
+
+
+def test_disabled_without_key(ls_settings):
+    ls_settings(langsmith_api_key=None)
+    assert not tracing.enabled_for("openai")
+
+
+def test_disabled_without_flag(ls_settings):
+    ls_settings(langsmith_tracing=False)
+    assert not tracing.enabled_for("openai")
+
+
+def test_local_runs_not_traced_by_default(ls_settings):
+    ls_settings()
+    assert tracing.enabled_for("openai")
+    assert not tracing.enabled_for("ollama")
+
+
+def test_local_runs_traced_when_opted_in(ls_settings):
+    ls_settings(langsmith_trace_local=True)
+    assert tracing.enabled_for("ollama")
+
+
+def test_disabled_context_blocks_env_tracing(ls_settings, monkeypatch):
+    """Even with LANGSMITH_TRACING exported in the shell, a disallowed run is not traced."""
+    from langsmith import traceable
+    from langsmith.utils import tracing_is_enabled
+
+    ls_settings()
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+
+    @traceable
+    def probe():
+        return tracing_is_enabled()
+
+    with tracing.trace_context("ollama", {}):
+        assert probe() is False
+        assert tracing.current_run_id() is None
+
+
+def test_compare_counts_corrections():
+    llm = Invoice.model_validate({
+        "supplier_ico": "12345679", "invoice_number": "1", "currency": "CZK",
+        "line_items": [{"name": "A", "quantity": "1", "unit_price": "10", "total": "10"}],
+    })
+    approved = llm.model_copy(deep=True)
+    approved.invoice_number = "2"
+    approved.line_items[0].quantity = 2
+    approved.line_items.append(approved.line_items[0].model_copy())
+
+    accuracy, corrected = tracing.compare(llm, approved)
+    assert "invoice_number" in corrected
+    assert "line_items.0.quantity" in corrected
+    assert {f"line_items.1.{k}" for k in ("name", "quantity", "unit_price", "total")} <= set(corrected)
+    total = 7 + 2 * 4
+    assert accuracy == pytest.approx((total - len(corrected)) / total)
+
+
+def test_compare_identical_is_perfect():
+    inv = Invoice.model_validate({"supplier_ico": "12345679"})
+    assert tracing.compare(inv, inv) == (1.0, [])

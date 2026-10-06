@@ -21,6 +21,7 @@ class DocumentMeta(BaseModel):
     status: Status = "uploaded"
     error: str | None = None
     extraction: ExtractionInfo | None = None
+    langsmith_run_id: str | None = None
     created_at: datetime
 
 
@@ -83,6 +84,16 @@ def save_draft(doc_id: str, inv: Invoice) -> None:
 
 def load_draft(doc_id: str) -> Invoice | None:
     p = _dir(doc_id) / "draft.json"
+    return Invoice.model_validate_json(p.read_text("utf-8")) if p.is_file() else None
+
+
+def save_llm_output(doc_id: str, inv: Invoice) -> None:
+    """Unedited model output — the baseline for measuring reviewer corrections."""
+    _write_json(_dir(doc_id) / "llm_output.json", inv.model_dump_json(indent=2))
+
+
+def load_llm_output(doc_id: str) -> Invoice | None:
+    p = _dir(doc_id) / "llm_output.json"
     return Invoice.model_validate_json(p.read_text("utf-8")) if p.is_file() else None
 
 

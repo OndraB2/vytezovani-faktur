@@ -7,8 +7,10 @@ is a cloud opt-in: it receives only the extracted text, never the original file.
 import logging
 
 import httpx
+from langsmith import traceable
 from pydantic import ValidationError
 
+from . import tracing
 from .config import settings
 from .schema import ExtractionInfo, Invoice, InvoiceLLM, from_llm
 
@@ -40,6 +42,7 @@ class OllamaProvider:
     def __init__(self, model: str | None = None):
         self.model = model or settings.ollama_model
 
+    @traceable(name="ollama_chat", run_type="llm")
     def _chat(self, messages: list[dict]) -> str:
         resp = httpx.post(
             f"{settings.ollama_url}/api/chat",
@@ -82,9 +85,11 @@ class OpenAIProvider:
     def __init__(self, model: str | None = None):
         if not settings.openai_enabled:
             raise ExtractionError("OpenAI není nakonfigurováno (chybí OPENAI_API_KEY)")
+        from langsmith.wrappers import wrap_openai
         from openai import OpenAI
 
-        self.client = OpenAI(api_key=settings.openai_api_key)
+        # The wrapper only records when a tracing context is enabled.
+        self.client = wrap_openai(OpenAI(api_key=settings.openai_api_key))
         self.model = model or settings.openai_model
 
     def extract(self, markdown: str) -> Invoice:
@@ -115,7 +120,17 @@ def get_provider(name: str):
     raise ExtractionError(f"Neznámý provider: {name}")
 
 
-def extract_invoice(markdown: str, provider: str) -> tuple[Invoice, ExtractionInfo]:
+@traceable(name="extract_invoice", run_type="chain")
+def _traced_extract(p, markdown: str) -> tuple[Invoice, str | None]:
+    return p.extract(markdown), tracing.current_run_id()
+
+
+def extract_invoice(
+    markdown: str, provider: str, doc_id: str | None = None,
+) -> tuple[Invoice, ExtractionInfo, str | None]:
+    """Returns the invoice, provider info and the LangSmith run id (None when not traced)."""
     p = get_provider(provider)
-    invoice = p.extract(markdown)
-    return invoice, ExtractionInfo(provider=p.name, model=p.model)
+    meta = {"document_id": doc_id, "provider": p.name, "model": p.model}
+    with tracing.trace_context(p.name, meta):
+        invoice, run_id = _traced_extract(p, markdown)
+    return invoice, ExtractionInfo(provider=p.name, model=p.model), run_id

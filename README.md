@@ -36,6 +36,20 @@ Při prvním zpracování dokumentu Docling stáhne modely pro layout a OCR (~st
 
 Otevřete <http://127.0.0.1:8010>. API dokumentace: <http://127.0.0.1:8010/api/docs>.
 
+## Monitoring (LangSmith, volitelné)
+
+V `.env` nastavte `LANGSMITH_TRACING=true` a `LANGSMITH_API_KEY`. Pak:
+
+- **Trasování vytěžení** – každý běh LLM (prompt, odpověď, latence, model) se zapíše do projektu `LANGSMITH_PROJECT` s metadaty `document_id`, `provider`, `model`.
+- **Opravy člověka jako feedback** – při schválení se porovná původní výstup modelu (`llm_output.json`) se schválenou verzí a k běhu se odešle:
+  - `field_accuracy` – podíl polí, která kontrolor nemusel měnit (0–1), s výčtem opravených polí,
+  - `approved_without_changes` – zda šla faktura schválit beze změn,
+  - `correction` – schválená data (referenční výstup pro tvorbu datasetů a evaluací).
+
+  To umožňuje porovnávat přesnost modelů (např. `qwen2.5:3b` vs. `gpt-4o-mini`) na reálných fakturách.
+
+**Ochrana dat:** LangSmith je cloudová služba. Proto se ve výchozím stavu trasují **jen OpenAI běhy** (data už do cloudu odcházejí). Lokální Ollama běhy se trasují jen s `LANGSMITH_TRACE_LOCAL=true`. `LANGSMITH_HIDE_CONTENT=true` posílá jen metriky bez obsahu faktur. Pro data v EU použijte `LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com`. UI u volby modelu zobrazí „+ LangSmith trace“, pokud se daný běh trasuje.
+
 ## Testy
 
 ```bash

@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
-from . import storage
+from . import storage, tracing
 from .config import BASE_DIR, settings
 from .extraction import extract_markdown
 from .llm import ExtractionError, extract_invoice
@@ -88,9 +88,10 @@ def process_document(doc_id: str, provider: str) -> None:
             md = extract_markdown(storage.original_path(meta))
             storage.save_markdown(doc_id, md)
         log.info("doc %s: semantic parsing via %s", doc_id, provider)
-        invoice, info = extract_invoice(md, provider)
+        invoice, info, run_id = extract_invoice(md, provider, doc_id)
+        storage.save_llm_output(doc_id, invoice)
         storage.save_draft(doc_id, invoice)
-        meta.status, meta.extraction = "parsed", info
+        meta.status, meta.extraction, meta.langsmith_run_id = "parsed", info, run_id
     except ExtractionError as e:
         meta.status, meta.error = "failed", str(e)
     except Exception as e:  # noqa: BLE001 — surface any pipeline failure to the UI
@@ -108,6 +109,8 @@ def get_config():
         "openai_enabled": settings.openai_enabled,
         "ollama_model": settings.ollama_model,
         "openai_model": settings.openai_model,
+        "langsmith_enabled": settings.langsmith_enabled,
+        "langsmith_trace_local": settings.langsmith_trace_local,
         "max_upload_mb": settings.max_upload_mb,
     }
 
@@ -199,7 +202,7 @@ def save_draft(doc_id: str, data: dict[str, Any]):
 
 
 @app.post("/api/documents/{doc_id}/approve")
-def approve(doc_id: str, data: dict[str, Any]):
+def approve(doc_id: str, data: dict[str, Any], background: BackgroundTasks):
     meta = _get_meta(doc_id)
     if meta.status == "processing":
         raise HTTPException(409, "Dokument se právě zpracovává")
@@ -219,6 +222,9 @@ def approve(doc_id: str, data: dict[str, Any]):
     meta.status = "approved"
     storage.save_meta(meta)
     log.info("doc %s: approved", doc_id)
+    llm_output = storage.load_llm_output(doc_id)
+    if meta.langsmith_run_id and llm_output:
+        background.add_task(tracing.send_correction_feedback, meta.langsmith_run_id, llm_output, inv)
     issues: list[Issue] = validate_invoice(inv)
     return {"ok": True, "warnings": [i.model_dump() for i in issues]}
 

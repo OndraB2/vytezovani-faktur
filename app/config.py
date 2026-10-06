@@ -23,9 +23,21 @@ class Settings(BaseSettings):
     # Small GPUs are better left to the LLM; set "auto" or "cuda" if VRAM allows.
     docling_device: str = "cpu"
 
+    # LangSmith observability — off unless both the flag and the key are set (see app/tracing.py).
+    langsmith_tracing: bool = False
+    langsmith_api_key: str | None = None
+    langsmith_project: str = "vytezovani-faktur"
+    langsmith_endpoint: str = "https://api.smith.langchain.com"
+    langsmith_trace_local: bool = False
+    langsmith_hide_content: bool = False
+
     @property
     def openai_enabled(self) -> bool:
         return bool(self.openai_api_key)
+
+    @property
+    def langsmith_enabled(self) -> bool:
+        return self.langsmith_tracing and bool(self.langsmith_api_key)
 
 
 settings = Settings()

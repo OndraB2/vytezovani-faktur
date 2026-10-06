@@ -40,8 +40,9 @@ function toast(msg, isError = false) {
 }
 
 function confirmCloud() {
+  const ls = state.config?.langsmith_enabled ? " a pro monitoring do LangSmith" : "";
   return confirm(
-    "Zvolili jste OpenAI (cloud).\n\nRozpoznaný text faktury bude odeslán na servery OpenAI mimo tento počítač. " +
+    `Zvolili jste OpenAI (cloud).\n\nRozpoznaný text faktury bude odeslán na servery OpenAI${ls} mimo tento počítač. ` +
     "Originální soubor se neodesílá.\n\nPokračovat?"
   );
 }
@@ -371,7 +372,10 @@ window.addEventListener("drop", (e) => {
     const opt = $('#provider-select option[value="openai"]');
     if (!state.config.openai_enabled) opt.textContent += " — nenakonfigurováno";
     opt.textContent = opt.textContent.replace("OpenAI", `OpenAI ${state.config.openai_model}`);
-    $('#provider-select option[value="ollama"]').textContent = `Lokální (Ollama ${state.config.ollama_model})`;
+    const traceLocal = state.config.langsmith_enabled && state.config.langsmith_trace_local;
+    $('#provider-select option[value="ollama"]').textContent =
+      `Lokální (Ollama ${state.config.ollama_model})` + (traceLocal ? " + LangSmith trace" : "");
+    if (state.config.langsmith_enabled) opt.textContent += " + LangSmith trace";
     await refreshList();
   } catch (e) {
     toast(`Server nedostupný: ${e.message}`, true);
