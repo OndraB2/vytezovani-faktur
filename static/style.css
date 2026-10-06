@@ -125,7 +125,8 @@ td.conf-low input { box-shadow: inset 3px 0 0 var(--err); }
 table.items { width: 100%; border-collapse: collapse; }
 table.items th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 4px; }
 table.items td { padding: 3px 4px; }
-table.items td:first-child { width: 46%; }
+table.items td:first-child { width: 42%; }
+table.items td:nth-child(4) { width: 9%; }
 table.items input { width: 100%; }
 .num { text-align: right; }
 #items-msg { color: var(--warn); }

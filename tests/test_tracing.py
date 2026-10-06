@@ -2,7 +2,7 @@ import pytest
 
 from app import tracing
 from app.config import settings
-from app.schema import Invoice
+from app.schema import ITEM_FIELDS, Invoice
 
 
 @pytest.fixture
@@ -67,7 +67,7 @@ def test_compare_counts_corrections():
     assert "invoice_number" in corrected
     assert "line_items.0.quantity" in corrected
     assert {f"line_items.1.{k}" for k in ("name", "quantity", "unit_price", "total")} <= set(corrected)
-    total = 7 + 2 * 4
+    total = 7 + 2 * len(ITEM_FIELDS)
     assert accuracy == pytest.approx((total - len(corrected)) / total)
 
 

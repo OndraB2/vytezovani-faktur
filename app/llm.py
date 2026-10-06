@@ -24,9 +24,14 @@ Vrať POUZE JSON podle zadaného schématu. Pravidla:
 - Údaje se týkají DODAVATELE (prodávající / vystavitel), nikoli odběratele.
 - IČO = 8 číslic bez mezer. DIČ včetně prefixu země (např. CZ12345678).
 - Data vrať ve formátu YYYY-MM-DD.
+- Text vznikl rozpoznáním layoutu, takže popisky a hodnoty mohou být oddělené: např. nejdřív
+  „Datum vystavení“, „Datum zdanitelného plnění“, „Datum splatnosti“ a o kus dál tři data za sebou.
+  Hodnoty pak přiřaď k popiskům ve stejném pořadí. Datum vystavení bývá nejdřívější, splatnost nejpozdější.
 - total_amount = celková částka k úhradě včetně DPH, jako číslo (desetinná tečka, bez mezer a měny).
 - currency = ISO 4217 kód (Kč -> CZK, € -> EUR).
-- line_items = řádky tabulky položek; quantity = počet/množství, unit_price = cena za jednotku, total = cena řádku.
+- line_items = řádky tabulky položek (ne mezisoučty ani nadpisy skupin); quantity = počet/množství,
+  unit_price = cena za jednotku, vat_rate = sazba DPH v procentech, total = cena řádku
+  (pokud je uvedena s DPH i bez DPH, použij cenu s DPH).
 - Nevymýšlej si: pokud údaj v textu není, vrať null."""
 
 

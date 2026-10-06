@@ -16,7 +16,7 @@ from functools import lru_cache
 from typing import Any
 
 from .config import settings
-from .schema import Invoice
+from .schema import ITEM_FIELDS, Invoice
 
 log = logging.getLogger(__name__)
 
@@ -83,13 +83,12 @@ def compare(llm: Invoice, approved: Invoice) -> tuple[float, list[str]]:
     a, b = llm.model_dump(mode="json"), approved.model_dump(mode="json")
     corrected = [f for f in SCALAR_FIELDS if a[f] != b[f]]
     items_a, items_b = a["line_items"], b["line_items"]
-    item_fields = ("name", "quantity", "unit_price", "total")
     n_items = max(len(items_a), len(items_b))
     for i in range(n_items):
         ia = items_a[i] if i < len(items_a) else {}
         ib = items_b[i] if i < len(items_b) else {}
-        corrected += [f"line_items.{i}.{k}" for k in item_fields if ia.get(k) != ib.get(k)]
-    total = len(SCALAR_FIELDS) + n_items * len(item_fields)
+        corrected += [f"line_items.{i}.{k}" for k in ITEM_FIELDS if ia.get(k) != ib.get(k)]
+    total = len(SCALAR_FIELDS) + n_items * len(ITEM_FIELDS)
     return (total - len(corrected)) / total, corrected
 
 

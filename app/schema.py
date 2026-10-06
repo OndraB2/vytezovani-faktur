@@ -22,7 +22,11 @@ class LineItem(BaseModel):
     name: str = ""
     quantity: Amount | None = None
     unit_price: Amount | None = None
+    vat_rate: Amount | None = None  # percent, e.g. 21
     total: Amount | None = None
+
+
+ITEM_FIELDS = tuple(LineItem.model_fields)
 
 
 class Invoice(BaseModel):
@@ -75,6 +79,7 @@ class LineItemLLM(BaseModel):
     name: str = Field(description="Název položky / popis zboží nebo služby")
     quantity: float | None = Field(description="Počet kusů / množství")
     unit_price: float | None = Field(description="Jednotková cena")
+    vat_rate: float | None = Field(description="Sazba DPH řádku v procentech, např. 21 (ne 0.21)")
     total: float | None = Field(description="Celková cena řádku")
 
 
@@ -138,6 +143,7 @@ def from_llm(raw: InvoiceLLM) -> Invoice:
                 name=li.name or "",
                 quantity=to_decimal(li.quantity),
                 unit_price=to_decimal(li.unit_price),
+                vat_rate=to_decimal(li.vat_rate),
                 total=to_decimal(li.total),
             )
             for li in raw.line_items

@@ -109,7 +109,7 @@
           <div class="table-wrap">
             <table class="items">
               <thead>
-                <tr><th>Název</th><th class="num">Počet</th><th class="num">Cena/ks</th><th class="num">Celkem</th><th></th></tr>
+                <tr><th>Název</th><th class="num">Počet</th><th class="num">Cena/ks</th><th class="num">DPH %</th><th class="num">Celkem</th><th></th></tr>
               </thead>
               <tbody id="items-body"></tbody>
             </table>
@@ -143,6 +143,7 @@
       <td><input data-k="name" aria-label="Název položky"></td>
       <td><input data-k="quantity" class="num" inputmode="decimal" aria-label="Počet"></td>
       <td><input data-k="unit_price" class="num" inputmode="decimal" aria-label="Cena za kus"></td>
+      <td><input data-k="vat_rate" class="num" inputmode="decimal" aria-label="Sazba DPH v procentech"></td>
       <td><input data-k="total" class="num" inputmode="decimal" aria-label="Celkem"></td>
       <td><button type="button" class="icon-btn" data-remove aria-label="Odebrat položku">×</button></td>
     </tr>

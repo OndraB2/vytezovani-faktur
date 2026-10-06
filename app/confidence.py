@@ -22,7 +22,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from .schema import Invoice, parse_date
+from .schema import ITEM_FIELDS, Invoice, parse_date
 
 UNGROUNDED_PENALTY = 0.65  # a sure-but-unverifiable value lands in "medium", not "low"
 HIGH, MEDIUM = 0.9, 0.6
@@ -198,7 +198,7 @@ class _Source:
 def _leaf_values(inv: Invoice) -> dict[str, Any]:
     out = {k: getattr(inv, k) for k in Invoice.model_fields if k != "line_items"}
     for i, li in enumerate(inv.line_items):
-        for k in ("name", "quantity", "unit_price", "total"):
+        for k in ITEM_FIELDS:
             out[f"line_items.{i}.{k}"] = getattr(li, k)
     return out
 

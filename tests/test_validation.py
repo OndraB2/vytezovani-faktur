@@ -65,10 +65,22 @@ def test_due_before_issue():
 def test_totals_mismatch_warnings():
     inv = valid_invoice(
         total_amount=Decimal("999"),
-        line_items=[{"name": "X", "quantity": "2", "unit_price": "10", "total": "25"}],
+        line_items=[{"name": "X", "quantity": "2", "unit_price": "10", "total": "27"}],  # ×1.35: no VAT rate
     )
     issues = validate_invoice(inv)
     assert {"total_amount", "line_items.0.total"} <= fields(issues, "warning")
+
+
+def test_row_total_with_vat_is_accepted():
+    """Unit price without VAT, row total with VAT (e.g. 1 840 × 1,21 = 2 226,40)."""
+    inv = valid_invoice(
+        total_amount=Decimal("3060.30"),
+        line_items=[
+            {"name": "Olej", "quantity": "1", "unit_price": "1840", "total": "2226.4"},
+            {"name": "Stěrače", "quantity": "2", "unit_price": "345", "total": "834.9"},
+        ],
+    )
+    assert not [i for i in validate_invoice(inv) if i.field.startswith("line_items")]
 
 
 def test_total_with_vat_is_accepted():
@@ -112,7 +124,7 @@ def test_from_llm_conversion():
     raw = InvoiceLLM(
         supplier_ico="123 456 79", supplier_dic="CZ12345679", invoice_number="FV-1",
         issue_date="1.3.2025", due_date="2025-03-15", total_amount=1210.5, currency="Kč",
-        line_items=[LineItemLLM(name="A", quantity=1, unit_price=1210.5, total=1210.5)],
+        line_items=[LineItemLLM(name="A", quantity=1, unit_price=1210.5, vat_rate=21, total=1210.5)],
     )
     inv = from_llm(raw)
     assert inv.supplier_ico == "12345679"
@@ -133,3 +145,48 @@ def test_from_llm_amounts_not_in_exponent_notation():
 def test_exponent_input_serialized_plain():
     inv = Invoice.model_validate({"total_amount": "3.509E+4"})
     assert inv.model_dump(mode="json")["total_amount"] == "35090"
+
+
+# Slovak invoice: 23 % VAT, unit price without VAT, row total with VAT, rounding to cents.
+SK_ROWS = [
+    {"name": "Diagnostika", "quantity": "0.5", "unit_price": "45", "vat_rate": "23", "total": "27.68"},
+    {"name": "Výmena oleja", "quantity": "0.75", "unit_price": "45", "vat_rate": "23", "total": "41.51"},
+    {"name": "Brzdové kotúče", "quantity": "2", "unit_price": "55.9", "vat_rate": "23", "total": "137.51"},
+    {"name": "Motorový olej", "quantity": "5", "unit_price": "8.6", "vat_rate": "23", "total": "52.89"},
+    {"name": "Likvidácia odpadu", "quantity": "1", "unit_price": "2.5", "vat_rate": "23", "total": "3.07"},
+]
+
+
+def item_issues(inv):
+    return {i.field for i in validate_invoice(inv) if i.field.startswith("line_items")}
+
+
+def test_slovak_vat_rows_pass():
+    total = sum(Decimal(r["total"]) for r in SK_ROWS)
+    assert item_issues(valid_invoice(total_amount=total, currency="EUR", line_items=SK_ROWS)) == set()
+
+
+def test_slovak_vat_rows_pass_without_rate():
+    rows = [{k: v for k, v in r.items() if k != "vat_rate"} for r in SK_ROWS]
+    total = sum(Decimal(r["total"]) for r in rows)
+    assert item_issues(valid_invoice(total_amount=total, line_items=rows)) == set()
+
+
+def test_wrong_rate_is_not_matched_by_accident():
+    """2,50 × 1,21 = 3,025 — the old ±0,05 tolerance let 3,07 pass with the wrong rate."""
+    row = {"name": "X", "quantity": "1", "unit_price": "2.5", "vat_rate": "21", "total": "3.07"}
+    assert "line_items.0.total" in item_issues(valid_invoice(total_amount=Decimal("3.07"), line_items=[row]))
+
+
+def test_mixed_rates_total_without_vat():
+    rows = [
+        {"name": "A", "quantity": "1", "unit_price": "1000", "vat_rate": "21", "total": "1000"},
+        {"name": "B", "quantity": "1", "unit_price": "1000", "vat_rate": "12", "total": "1000"},
+    ]
+    inv = valid_invoice(total_amount=Decimal("2330"), line_items=rows)
+    assert "total_amount" not in fields(validate_invoice(inv))
+
+
+def test_vat_rate_as_fraction_is_flagged():
+    row = {"name": "A", "quantity": "1", "unit_price": "100", "vat_rate": "0.21", "total": "100"}
+    assert "line_items.0.vat_rate" in item_issues(valid_invoice(total_amount=Decimal("100"), line_items=[row]))

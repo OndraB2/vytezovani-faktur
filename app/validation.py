@@ -18,10 +18,12 @@ REQUIRED_FIELDS = (
 )
 DIC_RE = re.compile(r"^[A-Z]{2}[0-9A-Z]{8,12}$")
 CZ_DIC_RE = re.compile(r"^CZ\d{8,10}$")
-TOTAL_TOLERANCE = Decimal("0.05")
-# Line items are often listed without VAT; Czech rates (+ common EU ones).
-VAT_RATES = (Decimal("0"), Decimal("0.21"), Decimal("0.12"), Decimal("0.15"), Decimal("0.10"))
-ROUNDING_TOLERANCE = Decimal("1")  # invoices are often rounded to whole crowns
+# Fallback when a row has no VAT rate: standard and reduced rates used across the EU (in %).
+EU_VAT_RATES = tuple(Decimal(r) for r in (
+    "0", "5", "6", "7", "8", "9", "10", "12", "13", "14", "15", "17", "18", "19",
+    "20", "21", "22", "23", "24", "25", "25.5", "27",
+))
+TOTAL_TOLERANCE = Decimal("1")  # invoice totals are often rounded to whole crowns
 
 
 class Issue(BaseModel):
@@ -35,6 +37,30 @@ def ico_checksum_ok(ico: str) -> bool:
         return False
     s = sum(int(d) * w for d, w in zip(ico[:7], range(8, 1, -1)))
     return (11 - s % 11) % 10 == int(ico[7])
+
+
+def _vat_multiplier(rate: Decimal) -> Decimal:
+    return 1 + rate / 100
+
+
+def _row_multipliers(li) -> list[Decimal]:
+    """Row total may be stated without VAT (×1) or with VAT (× 1 + rate)."""
+    if li.vat_rate is not None:
+        return [Decimal(1), _vat_multiplier(li.vat_rate)]
+    return [_vat_multiplier(r) for r in EU_VAT_RATES]
+
+
+def _total_candidates(inv: Invoice) -> list[Decimal]:
+    """Plausible invoice totals given the row totals (with or without VAT)."""
+    rows = [li for li in inv.line_items if li.total is not None]
+    plain = sum((li.total for li in rows), Decimal(0))
+    candidates = [plain]
+    if all(li.vat_rate is not None for li in rows):
+        # Row totals without VAT, possibly mixed rates.
+        candidates.append(sum((li.total * _vat_multiplier(li.vat_rate) for li in rows), Decimal(0)))
+    else:
+        candidates += [plain * _vat_multiplier(r) for r in EU_VAT_RATES]
+    return candidates
 
 
 def validate_invoice(inv: Invoice) -> list[Issue]:
@@ -79,14 +105,20 @@ def validate_invoice(inv: Invoice) -> list[Issue]:
         for key, label in (("quantity", "počet"), ("unit_price", "cena za kus"), ("total", "celková cena")):
             if getattr(li, key) is None:
                 add(f"{prefix}.{key}", "warning", f"Chybí {label}")
+        # 0 < rate < 1 is almost certainly a fraction (0.21) instead of a percentage.
+        if li.vat_rate is not None and not (li.vat_rate == 0 or 1 <= li.vat_rate <= 30):
+            add(f"{prefix}.vat_rate", "warning", "Neobvyklá sazba DPH (zadává se v procentech, např. 21)")
         if li.quantity is not None and li.unit_price is not None and li.total is not None:
-            if abs(li.quantity * li.unit_price - li.total) > TOTAL_TOLERANCE:
-                add(f"{prefix}.total", "warning", "Počet × cena neodpovídá celkové ceně řádku")
+            base = li.quantity * li.unit_price
+            # Rounding to cents, possibly of a per-unit price with VAT.
+            tol = Decimal("0.01") + abs(li.quantity) * Decimal("0.005")
+            if not any(abs(base * m - li.total) <= tol for m in _row_multipliers(li)):
+                add(f"{prefix}.total", "warning", "Počet × cena neodpovídá celkové ceně řádku (ani s DPH)")
 
     totals = [li.total for li in inv.line_items if li.total is not None]
     if totals and inv.total_amount is not None:
         s = sum(totals, Decimal(0))
-        if not any(abs(s * (1 + r) - inv.total_amount) <= ROUNDING_TOLERANCE for r in VAT_RATES):
+        if not any(abs(c - inv.total_amount) <= TOTAL_TOLERANCE for c in _total_candidates(inv)):
             add(
                 "total_amount", "warning",
                 f"Součet položek ({s}) neodpovídá celkové částce ani po připočtení DPH",
