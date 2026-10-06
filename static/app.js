@@ -78,6 +78,7 @@ async function openDoc(id, { reloadPreview = true } = {}) {
     return;
   }
   history.replaceState(null, "", `#${id}`);
+  $("#doc-select").value = id;
   let doc;
   try {
     doc = await api(`/api/documents/${id}`);
@@ -133,7 +134,11 @@ function renderDoc(doc) {
 
   const form = $("#invoice-form");
   form.hidden = processing || !doc.invoice;
-  if (form.hidden) return;
+  if (form.hidden) {
+    // Don't leave the previous document's / run's confidence on screen while processing.
+    $("#confidence-summary").hidden = true;
+    return;
+  }
 
   fillForm(doc.invoice);
   $("#raw-text").textContent = doc.markdown || "";

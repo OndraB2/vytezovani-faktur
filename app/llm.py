@@ -5,7 +5,9 @@ is a cloud opt-in: it receives only the extracted text, never the original file.
 """
 
 import logging
+import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 import httpx
 from langsmith import traceable
@@ -162,9 +164,38 @@ def get_provider(name: str):
     raise ExtractionError(f"Neznámý provider: {name}")
 
 
+# "DPH 21 %", "Tax (8.5%)", "VAT 20%", "MwSt. 19 %", "Sales tax: 7.25 %"
+_TAX_RATE_RE = re.compile(
+    r"(?i)\b(?:dph|vat|tax|daň|dan|mwst|ust|tva|iva)\b[^%\n|]{0,20}?(\d{1,2}(?:[.,]\d{1,2})?)\s*%"
+)
+_TOTAL_TOLERANCE = Decimal("1")
+
+
+def fill_document_vat_rate(invoice: Invoice, markdown: str) -> Invoice:
+    """Rows without a VAT rate get the document's single tax rate — only when the amounts confirm it.
+
+    Done in code rather than in the prompt: prompt wording for this measurably hurt date extraction.
+    """
+    rows = invoice.line_items
+    if not rows or any(li.vat_rate is not None for li in rows) or invoice.total_amount is None:
+        return invoice
+    rates = {Decimal(m.replace(",", ".")).normalize() for m in _TAX_RATE_RE.findall(markdown)}
+    rates.discard(Decimal(0))
+    if len(rates) != 1 or any(li.total is None for li in rows):
+        return invoice
+    rate = rates.pop()
+    subtotal = sum((li.total for li in rows), Decimal(0))
+    with_tax = subtotal * (1 + rate / 100)
+    # Row totals are either without tax (subtotal × rate = total) or already include it (sum = total).
+    if min(abs(with_tax - invoice.total_amount), abs(subtotal - invoice.total_amount)) > _TOTAL_TOLERANCE:
+        return invoice
+    return invoice.model_copy(update={"line_items": [li.model_copy(update={"vat_rate": rate}) for li in rows]})
+
+
 @traceable(name="extract_invoice", run_type="chain")
 def _traced_extract(p, markdown: str, ocr: OcrQuality | None) -> tuple[Invoice, ConfidenceReport, str | None]:
     raw = p.extract(markdown)
+    raw.invoice = fill_document_vat_rate(raw.invoice, markdown)
     report = build_report(raw.invoice, markdown, model_probabilities(raw.content, raw.logprobs), ocr)
     tracing.annotate({"confidence_overall": report.overall})
     return raw.invoice, report, tracing.current_run_id()

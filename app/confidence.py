@@ -151,24 +151,71 @@ def model_probabilities(content: str, logprobs: list[dict]) -> dict[str, float]:
 
 # --- grounding ----------------------------------------------------------------
 
-_NUM_RE = re.compile(r"\d{1,3}(?:[  .]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?")
+# A run of digits with grouping/decimal separators; spaces allowed inside ("35 090,00").
+_NUM_TOKEN_RE = re.compile(r"\d[\d.,'\u00a0 ]*\d|\d")
 _DATE_RE = re.compile(r"\d{1,2}\.\s*\d{1,2}\.\s*\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4}")
+_MONTHS = {
+    **{m: i for i, m in enumerate(
+        ("january", "february", "march", "april", "may", "june", "july",
+         "august", "september", "october", "november", "december"), 1)},
+    **{m: i for i, m in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)},
+    "sept": 9,
+    **{m: i for i, m in enumerate(  # Czech genitive: "6. října 2026"
+        ("ledna", "února", "března", "dubna", "května", "června", "července",
+         "srpna", "září", "října", "listopadu", "prosince"), 1)},
+}
+_MONTH_ALT = "|".join(sorted(_MONTHS, key=len, reverse=True))
+_NAMED_DATE_RES = (
+    re.compile(rf"\b({_MONTH_ALT})\.?\s+(\d{{1,2}}),?\s+(\d{{4}})"),  # October 6, 2026
+    re.compile(rf"\b(\d{{1,2}})\.?\s+({_MONTH_ALT})\.?,?\s+(\d{{4}})"),  # 6 October 2026 / 6. října 2026
+)
 _CURRENCY_MARKERS = {"CZK": ("czk", "kč", ",-"), "EUR": ("eur", "€"), "USD": ("usd", "$")}
+
+
+def _readings(s: str) -> list[str]:
+    """Plausible decimal readings of one number in Czech, US or European notation."""
+    s = s.replace("'", "")
+    if "," in s and "." in s:  # the last separator is the decimal one: 12,750.00 / 12.750,00
+        dec = "." if s.rfind(".") > s.rfind(",") else ","
+        return [s.replace("," if dec == "." else ".", "").replace(",", ".")]
+    for sep in (",", "."):
+        if sep in s:
+            parts = s.split(sep)
+            out = []
+            if len(parts) == 2:
+                out.append(s.replace(",", "."))  # decimal: 2,5 / 2.5
+            if all(len(p) == 3 for p in parts[1:]):
+                out.append(s.replace(sep, ""))  # thousands: 3,500 / 3.500
+            return out
+    return [s]
 
 
 def _numbers(text: str) -> set[Decimal]:
     out = set()
-    for m in _NUM_RE.findall(text):
-        s = m.replace(" ", "").replace(" ", "")
-        if "," in s:
-            s = s.replace(".", "").replace(",", ".")
-        elif s.count(".") > 1 or re.fullmatch(r"\d{1,3}(\.\d{3})+", s):
-            s = s.replace(".", "")
-        try:
-            out.add(Decimal(s).normalize())
-        except InvalidOperation:
-            continue
+    for tok in _NUM_TOKEN_RE.findall(text):
+        # The whole run ("35 090,00") and its space-separated pieces ("85 150" in loose tables).
+        pieces = {re.sub(r"[ \u00a0]", "", tok), *re.split(r"[ \u00a0]+", tok)}
+        for piece in pieces:
+            for r in _readings(piece):
+                try:
+                    out.add(Decimal(r).normalize())
+                except InvalidOperation:
+                    continue
     return out
+
+
+def _dates(text: str) -> set[date]:
+    found = {d for d in (parse_date(m) for m in _DATE_RE.findall(text)) if d}
+    low = text.lower()
+    for rx in _NAMED_DATE_RES:
+        for g in rx.findall(low):
+            month, day, year = (g[0], g[1], g[2]) if g[0] in _MONTHS else (g[1], g[0], g[2])
+            try:
+                found.add(date(int(year), _MONTHS[month], int(day)))
+            except ValueError:
+                continue
+    return found
 
 
 def _compact(text: str) -> str:
@@ -182,7 +229,7 @@ class _Source:
         self.text = text.lower()
         self.compact = _compact(text)
         self.numbers = _numbers(text)
-        self.dates = {d for d in (parse_date(m) for m in _DATE_RE.findall(text)) if d}
+        self.dates = _dates(text)
 
     def contains(self, field: str, value: Any) -> bool:
         if isinstance(value, Decimal):

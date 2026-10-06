@@ -47,6 +47,15 @@ def test_missing_required_fields():
     assert {"supplier_ico", "invoice_number", "issue_date", "due_date", "total_amount", "currency"} <= fields(issues, "error")
 
 
+def test_missing_ico_for_foreign_supplier_is_warning():
+    issues = validate_invoice(valid_invoice(supplier_ico=None, supplier_dic=None, currency="USD"))
+    assert "supplier_ico" in fields(issues, "warning")
+    issues = validate_invoice(valid_invoice(supplier_ico=None, supplier_dic="DE123456789", currency="EUR"))
+    assert "supplier_ico" in fields(issues, "warning")
+    issues = validate_invoice(valid_invoice(supplier_ico=None, supplier_dic="SK2345678901", currency="EUR"))
+    assert "supplier_ico" in fields(issues, "error")
+
+
 def test_bad_ico_and_dic():
     issues = validate_invoice(valid_invoice(supplier_ico="12345678", supplier_dic="12345"))
     assert {"supplier_ico", "supplier_dic"} <= fields(issues, "error")
@@ -190,3 +199,30 @@ def test_mixed_rates_total_without_vat():
 def test_vat_rate_as_fraction_is_flagged():
     row = {"name": "A", "quantity": "1", "unit_price": "100", "vat_rate": "0.21", "total": "100"}
     assert "line_items.0.vat_rate" in item_issues(valid_invoice(total_amount=Decimal("100"), line_items=[row]))
+
+
+# --- document-level VAT rate ---------------------------------------------------
+
+def _rows(*totals):
+    return [{"name": f"R{i}", "quantity": "1", "unit_price": t, "total": t} for i, t in enumerate(totals)]
+
+
+def test_document_tax_rate_filled_when_amounts_agree():
+    from app.llm import fill_document_vat_rate
+    inv = Invoice.model_validate({"total_amount": "66890.25", "line_items": _rows("47900", "13750")})
+    out = fill_document_vat_rate(inv, "Total Subtotal $61,650.00\nTax (8.5%) $5,240.25\nTotal Due $66,890.25")
+    assert {li.vat_rate for li in out.line_items} == {Decimal("8.5")}
+
+
+def test_document_tax_rate_not_filled_with_two_rates():
+    from app.llm import fill_document_vat_rate
+    inv = Invoice.model_validate({"total_amount": "1210", "line_items": _rows("1000")})
+    out = fill_document_vat_rate(inv, "DPH 21 % ... DPH 12 %")
+    assert out.line_items[0].vat_rate is None
+
+
+def test_document_tax_rate_not_filled_when_amounts_disagree():
+    from app.llm import fill_document_vat_rate
+    inv = Invoice.model_validate({"total_amount": "5000", "line_items": _rows("1000")})
+    out = fill_document_vat_rate(inv, "Tax (8.5%)")
+    assert out.line_items[0].vat_rate is None

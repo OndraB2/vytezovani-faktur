@@ -13,9 +13,7 @@ ISO_CURRENCIES = {
     "CZK", "EUR", "USD", "GBP", "PLN", "HUF", "CHF", "SEK", "NOK", "DKK",
     "JPY", "CNY", "CAD", "AUD", "RON", "BGN", "UAH",
 }
-REQUIRED_FIELDS = (
-    "supplier_ico", "invoice_number", "issue_date", "due_date", "total_amount", "currency",
-)
+REQUIRED_FIELDS = ("invoice_number", "issue_date", "due_date", "total_amount", "currency")
 DIC_RE = re.compile(r"^[A-Z]{2}[0-9A-Z]{8,12}$")
 CZ_DIC_RE = re.compile(r"^CZ\d{8,10}$")
 # Fallback when a row has no VAT rate: standard and reduced rates used across the EU (in %).
@@ -37,6 +35,12 @@ def ico_checksum_ok(ico: str) -> bool:
         return False
     s = sum(int(d) * w for d, w in zip(ico[:7], range(8, 1, -1)))
     return (11 - s % 11) % 10 == int(ico[7])
+
+
+def _is_domestic(inv: Invoice) -> bool:
+    if inv.supplier_dic:
+        return inv.supplier_dic[:2] in ("CZ", "SK")
+    return inv.currency in (None, "CZK")
 
 
 def _vat_multiplier(rate: Decimal) -> Decimal:
@@ -72,6 +76,12 @@ def validate_invoice(inv: Invoice) -> list[Issue]:
     for f in REQUIRED_FIELDS:
         if getattr(inv, f) in (None, ""):
             add(f, "error", "Chybí povinný údaj")
+    if not inv.supplier_ico:
+        # IČO exists only for Czech/Slovak companies; foreign suppliers legitimately have none.
+        if _is_domestic(inv):
+            add("supplier_ico", "error", "Chybí povinný údaj")
+        else:
+            add("supplier_ico", "warning", "Chybí IČO (u zahraničního dodavatele může chybět)")
 
     if inv.supplier_ico:
         if not re.fullmatch(r"\d{8}", inv.supplier_ico):

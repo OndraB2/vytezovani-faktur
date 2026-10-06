@@ -80,3 +80,31 @@ def test_without_logprobs_grounding_decides():
     rep = build_report(inv, SOURCE, {})
     assert level(rep.fields["invoice_number"].score) == "high"
     assert level(rep.fields["total_amount"].score) == "medium"
+
+
+def test_grounding_us_invoice():
+    src = """Invoice #: INV-2026-10042
+Date: October 6, 2026
+Due Date: November 5, 2026
+| Server Migration (Hours) | 85 | $150.00 | $12,750.00 |
+Total Due (USD) $66,890.25"""
+    inv = Invoice.model_validate({
+        "invoice_number": "INV-2026-10042", "issue_date": "2026-10-06", "due_date": "2026-11-05",
+        "total_amount": "66890.25", "currency": "USD",
+        "line_items": [{"name": "Server Migration (Hours)", "quantity": "85", "unit_price": "150", "total": "12750"}],
+    })
+    rep = build_report(inv, src, {})
+    assert all(f.grounded for f in rep.fields.values()), {k: f.grounded for k, f in rep.fields.items()}
+
+
+def test_number_notations():
+    from app.confidence import _numbers
+    nums = _numbers("12,750.00 | 12.750,00 | 35 090,00 | 2,5 | 1'500.00")
+    assert {Decimal("12750"), Decimal("35090"), Decimal("2.5"), Decimal("1500")} <= nums
+
+
+def test_czech_month_names():
+    from datetime import date
+
+    from app.confidence import _dates
+    assert date(2026, 10, 6) in _dates("Datum vystavení: 6. října 2026")
