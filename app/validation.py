@@ -47,10 +47,11 @@ def _vat_multiplier(rate: Decimal) -> Decimal:
     return 1 + rate / 100
 
 
-def _row_multipliers(li) -> list[Decimal]:
+def _row_multipliers(li, doc_rate: Decimal | None) -> list[Decimal]:
     """Row total may be stated without VAT (×1) or with VAT (× 1 + rate)."""
-    if li.vat_rate is not None:
-        return [Decimal(1), _vat_multiplier(li.vat_rate)]
+    rate = li.vat_rate if li.vat_rate is not None else doc_rate
+    if rate is not None:
+        return [Decimal(1), _vat_multiplier(rate)]
     return [_vat_multiplier(r) for r in EU_VAT_RATES]
 
 
@@ -62,9 +63,31 @@ def _total_candidates(inv: Invoice) -> list[Decimal]:
     if all(li.vat_rate is not None for li in rows):
         # Row totals without VAT, possibly mixed rates.
         candidates.append(sum((li.total * _vat_multiplier(li.vat_rate) for li in rows), Decimal(0)))
+    elif inv.vat_rate is not None:
+        candidates.append(plain * _vat_multiplier(inv.vat_rate))
     else:
         candidates += [plain * _vat_multiplier(r) for r in EU_VAT_RATES]
     return candidates
+
+
+def _check_vat_summary(inv: Invoice, add) -> None:
+    """Base + VAT = total, base × rate = VAT, rows add up to the base (or to the total)."""
+    if inv.vat_rate is not None and not (inv.vat_rate == 0 or 1 <= inv.vat_rate <= 30):
+        add("vat_rate", "warning", "Neobvyklá sazba DPH (zadává se v procentech, např. 21)")
+    if inv.subtotal is not None and inv.vat_amount is not None and inv.total_amount is not None:
+        if abs(inv.subtotal + inv.vat_amount - inv.total_amount) > TOTAL_TOLERANCE:
+            add("total_amount", "warning",
+                f"Základ ({inv.subtotal}) + DPH ({inv.vat_amount}) neodpovídá celkové částce")
+    if inv.subtotal is not None and inv.vat_rate is not None and inv.vat_amount is not None:
+        if abs(inv.subtotal * inv.vat_rate / 100 - inv.vat_amount) > TOTAL_TOLERANCE:
+            add("vat_amount", "warning", f"DPH neodpovídá {inv.vat_rate} % ze základu")
+    totals = [li.total for li in inv.line_items if li.total is not None]
+    if totals and inv.subtotal is not None:
+        s = sum(totals, Decimal(0))
+        # Row totals may already include VAT, then they add up to the total instead.
+        targets = [t for t in (inv.subtotal, inv.total_amount) if t is not None]
+        if all(abs(s - t) > TOTAL_TOLERANCE for t in targets):
+            add("subtotal", "warning", f"Součet položek ({s}) neodpovídá základu bez DPH")
 
 
 def validate_invoice(inv: Invoice) -> list[Issue]:
@@ -122,8 +145,10 @@ def validate_invoice(inv: Invoice) -> list[Issue]:
             base = li.quantity * li.unit_price
             # Rounding to cents, possibly of a per-unit price with VAT.
             tol = Decimal("0.01") + abs(li.quantity) * Decimal("0.005")
-            if not any(abs(base * m - li.total) <= tol for m in _row_multipliers(li)):
+            if not any(abs(base * m - li.total) <= tol for m in _row_multipliers(li, inv.vat_rate)):
                 add(f"{prefix}.total", "warning", "Počet × cena neodpovídá celkové ceně řádku (ani s DPH)")
+
+    _check_vat_summary(inv, add)
 
     totals = [li.total for li in inv.line_items if li.total is not None]
     if totals and inv.total_amount is not None:

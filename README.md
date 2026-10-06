@@ -83,14 +83,17 @@ V `.env` nastavte `LANGSMITH_TRACING=true` a `LANGSMITH_API_KEY`. Pak:
     "due_date": "2025-03-17",
     "total_amount": "35090",
     "currency": "CZK",
+    "subtotal": "29000",
+    "vat_rate": "21",
+    "vat_amount": "6090",
     "line_items": [
-      { "name": "Licence software (roční)", "quantity": "1", "unit_price": "12000", "total": "12000" }
+      { "name": "Licence software (roční)", "quantity": "1", "unit_price": "12000", "vat_rate": "21", "total": "12000" }
     ]
   }
 }
 ```
 
-Částky jsou serializovány jako řetězce (přesná desetinná čísla, bez chyb plovoucí čárky), data ve formátu ISO 8601.
+`subtotal` / `vat_rate` / `vat_amount` jsou údaje ze souhrnu faktury (`vat_rate` jen při jediné sazbě). `vat_rate` u položky je vyplněno jen tehdy, když ho uvádí přímo řádek faktury. Částky jsou serializovány jako řetězce (přesná desetinná čísla, bez chyb plovoucí čárky), data ve formátu ISO 8601.
 
 ## Bezpečnost
 

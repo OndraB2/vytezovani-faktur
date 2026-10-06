@@ -1,8 +1,11 @@
 "use strict";
 
 const $ = (sel) => document.querySelector(sel);
-const FIELDS = ["supplier_ico", "supplier_dic", "invoice_number", "issue_date", "due_date", "total_amount", "currency"];
-const NUM_FIELDS = new Set(["total_amount", "quantity", "unit_price", "vat_rate", "total"]);
+const FIELDS = [
+  "supplier_ico", "supplier_dic", "invoice_number", "issue_date", "due_date",
+  "subtotal", "vat_rate", "vat_amount", "total_amount", "currency",
+];
+const NUM_FIELDS = new Set(["subtotal", "vat_amount", "total_amount", "quantity", "unit_price", "vat_rate", "total"]);
 const STATUS_LABELS = {
   uploaded: "Nahráno", processing: "Zpracovává se…", parsed: "Čeká na kontrolu",
   approved: "Schváleno", failed: "Chyba zpracování",

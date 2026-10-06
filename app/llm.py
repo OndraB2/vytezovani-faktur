@@ -32,7 +32,7 @@ Vrať POUZE JSON podle zadaného schématu. Pravidla:
 - total_amount = celková částka k úhradě včetně DPH, jako číslo (desetinná tečka, bez mezer a měny).
 - currency = ISO 4217 kód (Kč -> CZK, € -> EUR).
 - line_items = řádky tabulky položek (ne mezisoučty ani nadpisy skupin); quantity = počet/množství,
-  unit_price = cena za jednotku, vat_rate = sazba DPH v procentech, total = cena řádku
+  unit_price = cena za jednotku, vat_rate = sazba DPH řádku (jen je-li u řádku uvedena), total = cena řádku
   (pokud je uvedena s DPH i bez DPH, použij cenu s DPH).
 - Nevymýšlej si: pokud údaj v textu není, vrať null."""
 
@@ -172,24 +172,26 @@ _TOTAL_TOLERANCE = Decimal("1")
 
 
 def fill_document_vat_rate(invoice: Invoice, markdown: str) -> Invoice:
-    """Rows without a VAT rate get the document's single tax rate — only when the amounts confirm it.
+    """Set the invoice-level VAT rate from the text when the model left it empty.
 
-    Done in code rather than in the prompt: prompt wording for this measurably hurt date extraction.
+    Only when the document mentions exactly one tax rate and the amounts confirm it. Done in
+    code rather than in the prompt: prompt wording for this measurably hurt date extraction.
     """
-    rows = invoice.line_items
-    if not rows or any(li.vat_rate is not None for li in rows) or invoice.total_amount is None:
+    if invoice.vat_rate is not None or invoice.total_amount is None:
         return invoice
+    if any(li.vat_rate is not None for li in invoice.line_items):
+        return invoice  # rates are stated per row
     rates = {Decimal(m.replace(",", ".")).normalize() for m in _TAX_RATE_RE.findall(markdown)}
     rates.discard(Decimal(0))
-    if len(rates) != 1 or any(li.total is None for li in rows):
+    if len(rates) != 1:
         return invoice
     rate = rates.pop()
-    subtotal = sum((li.total for li in rows), Decimal(0))
-    with_tax = subtotal * (1 + rate / 100)
-    # Row totals are either without tax (subtotal × rate = total) or already include it (sum = total).
-    if min(abs(with_tax - invoice.total_amount), abs(subtotal - invoice.total_amount)) > _TOTAL_TOLERANCE:
+    base = invoice.subtotal
+    if base is None and invoice.line_items and all(li.total is not None for li in invoice.line_items):
+        base = sum((li.total for li in invoice.line_items), Decimal(0))
+    if base is None or abs(base * (1 + rate / 100) - invoice.total_amount) > _TOTAL_TOLERANCE:
         return invoice
-    return invoice.model_copy(update={"line_items": [li.model_copy(update={"vat_rate": rate}) for li in rows]})
+    return invoice.model_copy(update={"vat_rate": rate})
 
 
 @traceable(name="extract_invoice", run_type="chain")

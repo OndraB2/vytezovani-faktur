@@ -132,7 +132,8 @@ def test_parse_date(s, expected):
 def test_from_llm_conversion():
     raw = InvoiceLLM(
         supplier_ico="123 456 79", supplier_dic="CZ12345679", invoice_number="FV-1",
-        issue_date="1.3.2025", due_date="2025-03-15", total_amount=1210.5, currency="Kč",
+        issue_date="1.3.2025", due_date="2025-03-15", subtotal=1000.41, vat_rate=21, vat_amount=210.09,
+        total_amount=1210.5, currency="Kč",
         line_items=[LineItemLLM(name="A", quantity=1, unit_price=1210.5, vat_rate=21, total=1210.5)],
     )
     inv = from_llm(raw)
@@ -146,7 +147,8 @@ def test_from_llm_conversion():
 def test_from_llm_amounts_not_in_exponent_notation():
     raw = InvoiceLLM(
         supplier_ico=None, supplier_dic=None, invoice_number=None, issue_date=None,
-        due_date=None, total_amount=35090.0, currency=None, line_items=[],
+        due_date=None, subtotal=None, vat_rate=None, vat_amount=None, total_amount=35090.0, currency=None,
+        line_items=[],
     )
     assert from_llm(raw).model_dump(mode="json")["total_amount"] == "35090"
 
@@ -208,21 +210,48 @@ def _rows(*totals):
 
 
 def test_document_tax_rate_filled_when_amounts_agree():
+    """Tax only in the summary: the rate goes to the invoice, rows stay without a rate."""
     from app.llm import fill_document_vat_rate
     inv = Invoice.model_validate({"total_amount": "66890.25", "line_items": _rows("47900", "13750")})
     out = fill_document_vat_rate(inv, "Total Subtotal $61,650.00\nTax (8.5%) $5,240.25\nTotal Due $66,890.25")
-    assert {li.vat_rate for li in out.line_items} == {Decimal("8.5")}
+    assert out.vat_rate == Decimal("8.5")
+    assert {li.vat_rate for li in out.line_items} == {None}
 
 
 def test_document_tax_rate_not_filled_with_two_rates():
     from app.llm import fill_document_vat_rate
     inv = Invoice.model_validate({"total_amount": "1210", "line_items": _rows("1000")})
     out = fill_document_vat_rate(inv, "DPH 21 % ... DPH 12 %")
-    assert out.line_items[0].vat_rate is None
+    assert out.vat_rate is None
 
 
 def test_document_tax_rate_not_filled_when_amounts_disagree():
     from app.llm import fill_document_vat_rate
     inv = Invoice.model_validate({"total_amount": "5000", "line_items": _rows("1000")})
     out = fill_document_vat_rate(inv, "Tax (8.5%)")
-    assert out.line_items[0].vat_rate is None
+    assert out.vat_rate is None
+
+
+def test_vat_summary_consistent_us_invoice():
+    inv = valid_invoice(
+        supplier_ico=None, supplier_dic=None, currency="USD",
+        subtotal=Decimal("61650"), vat_rate=Decimal("8.5"), vat_amount=Decimal("5240.25"),
+        total_amount=Decimal("66890.25"), line_items=_rows("47900", "13750"),
+    )
+    assert not fields(validate_invoice(inv)) & {"subtotal", "vat_rate", "vat_amount", "total_amount"}
+
+
+def test_vat_summary_inconsistent():
+    inv = valid_invoice(
+        subtotal=Decimal("1000"), vat_rate=Decimal("21"), vat_amount=Decimal("100"),
+        total_amount=Decimal("1210"), line_items=_rows("1000"),
+    )
+    issues = fields(validate_invoice(inv), "warning")
+    assert {"vat_amount", "total_amount"} <= issues
+
+
+def test_rows_checked_against_document_rate():
+    """Row totals with tax, rate only in the summary."""
+    rows = [{"name": "A", "quantity": "2", "unit_price": "100", "total": "217"}]
+    inv = valid_invoice(vat_rate=Decimal("8.5"), total_amount=Decimal("217"), line_items=rows)
+    assert "line_items.0.total" not in fields(validate_invoice(inv))

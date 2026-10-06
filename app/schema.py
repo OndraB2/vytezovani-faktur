@@ -35,6 +35,9 @@ class Invoice(BaseModel):
     invoice_number: str | None = None
     issue_date: date | None = None
     due_date: date | None = None
+    subtotal: Amount | None = None  # total without VAT
+    vat_rate: Amount | None = None  # document-level rate in %, when the invoice has a single one
+    vat_amount: Amount | None = None  # VAT total
     total_amount: Amount | None = None
     currency: str | None = None
     line_items: list[LineItem] = Field(default_factory=list)
@@ -79,7 +82,9 @@ class LineItemLLM(BaseModel):
     name: str = Field(description="Název položky / popis zboží nebo služby")
     quantity: float | None = Field(description="Počet kusů / množství")
     unit_price: float | None = Field(description="Jednotková cena")
-    vat_rate: float | None = Field(description="Sazba DPH řádku v procentech, např. 21 (ne 0.21)")
+    vat_rate: float | None = Field(
+        description="Sazba DPH v procentech (např. 21, ne 0.21) — jen pokud ji uvádí přímo tento řádek, jinak null"
+    )
     total: float | None = Field(description="Celková cena řádku")
 
 
@@ -92,6 +97,11 @@ class InvoiceLLM(BaseModel):
     due_date: str | None = Field(description="Datum splatnosti ve formátu YYYY-MM-DD")
     total_amount: float | None = Field(description="Celková částka k úhradě včetně DPH")
     currency: str | None = Field(description="Měna jako ISO 4217 kód, např. CZK, EUR")
+    subtotal: float | None = Field(description="Celkem bez DPH (základ daně) ze souhrnu faktury")
+    vat_rate: float | None = Field(
+        description="Sazba DPH/daně v procentech ze souhrnu, pokud má doklad jedinou sazbu (např. „Tax (8.5%)“); při více sazbách null"
+    )
+    vat_amount: float | None = Field(description="DPH/daň celkem ze souhrnu faktury")
     line_items: list[LineItemLLM] = Field(description="Řádkové položky faktury")
 
 
@@ -136,6 +146,9 @@ def from_llm(raw: InvoiceLLM) -> Invoice:
         invoice_number=raw.invoice_number,
         issue_date=parse_date(raw.issue_date),
         due_date=parse_date(raw.due_date),
+        subtotal=to_decimal(raw.subtotal),
+        vat_rate=to_decimal(raw.vat_rate),
+        vat_amount=to_decimal(raw.vat_amount),
         total_amount=to_decimal(raw.total_amount),
         currency=currency,
         line_items=[

@@ -90,8 +90,27 @@
               <input id="f-due_date" name="due_date" type="date">
               <small class="msg"></small>
             </div>
+          </div>
+
+          <h2>Částky</h2>
+          <div class="grid">
+            <div class="field" data-field="subtotal">
+              <label for="f-subtotal">Základ (bez DPH)</label>
+              <input id="f-subtotal" name="subtotal" inputmode="decimal">
+              <small class="msg"></small>
+            </div>
+            <div class="field" data-field="vat_rate">
+              <label for="f-vat_rate">Sazba DPH %</label>
+              <input id="f-vat_rate" name="vat_rate" inputmode="decimal" placeholder="více sazeb / u položek">
+              <small class="msg"></small>
+            </div>
+            <div class="field" data-field="vat_amount">
+              <label for="f-vat_amount">DPH celkem</label>
+              <input id="f-vat_amount" name="vat_amount" inputmode="decimal">
+              <small class="msg"></small>
+            </div>
             <div class="field" data-field="total_amount">
-              <label for="f-total_amount">Celková částka</label>
+              <label for="f-total_amount">Celkem k úhradě</label>
               <input id="f-total_amount" name="total_amount" inputmode="decimal">
               <small class="msg"></small>
             </div>

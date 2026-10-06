@@ -67,7 +67,7 @@ def test_compare_counts_corrections():
     assert "invoice_number" in corrected
     assert "line_items.0.quantity" in corrected
     assert {f"line_items.1.{k}" for k in ("name", "quantity", "unit_price", "total")} <= set(corrected)
-    total = 7 + 2 * len(ITEM_FIELDS)
+    total = len(tracing.SCALAR_FIELDS) + 2 * len(ITEM_FIELDS)
     assert accuracy == pytest.approx((total - len(corrected)) / total)
 
 
@@ -91,7 +91,8 @@ def test_openai_falls_back_without_logprobs(monkeypatch):
     class Msg:
         refusal = None
         parsed = InvoiceLLM(supplier_ico="12345679", supplier_dic=None, invoice_number=None, issue_date=None,
-                            due_date=None, total_amount=None, currency=None, line_items=[])
+                            due_date=None, subtotal=None, vat_rate=None, vat_amount=None,
+                            total_amount=None, currency=None, line_items=[])
         content = parsed.model_dump_json()
 
     class Choice:

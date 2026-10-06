@@ -23,9 +23,7 @@ log = logging.getLogger(__name__)
 # wrap_openai serializes OpenAI's parsed structured output and pydantic complains; harmless.
 warnings.filterwarnings("ignore", message="Pydantic serializer warnings", category=UserWarning)
 
-SCALAR_FIELDS = (
-    "supplier_ico", "supplier_dic", "invoice_number", "issue_date", "due_date", "total_amount", "currency",
-)
+SCALAR_FIELDS = tuple(f for f in Invoice.model_fields if f != "line_items")
 
 
 def enabled_for(provider: str) -> bool:
