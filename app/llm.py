@@ -104,6 +104,8 @@ class OllamaProvider:
 
 class OpenAIProvider:
     name = "openai"
+    # Reasoning models (e.g. gpt-6-sol) reject logprobs; remember them to avoid a failing call each time.
+    _no_logprobs: set[str] = set()
 
     def __init__(self, model: str | None = None):
         if not settings.openai_enabled:
@@ -115,19 +117,30 @@ class OpenAIProvider:
         self.client = wrap_openai(OpenAI(api_key=settings.openai_api_key))
         self.model = model or settings.openai_model
 
-    def extract(self, markdown: str) -> RawExtraction:
-        from openai import OpenAIError
+    def _parse(self, markdown: str, logprobs: bool):
+        return self.client.chat.completions.parse(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": _user_prompt(markdown)},
+            ],
+            response_format=InvoiceLLM,
+            **({"logprobs": True} if logprobs else {}),
+        )
 
+    def extract(self, markdown: str) -> RawExtraction:
+        from openai import BadRequestError, OpenAIError
+
+        want_logprobs = self.model not in self._no_logprobs
         try:
-            completion = self.client.chat.completions.parse(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": _user_prompt(markdown)},
-                ],
-                response_format=InvoiceLLM,
-                logprobs=True,
-            )
+            try:
+                completion = self._parse(markdown, want_logprobs)
+            except BadRequestError as e:
+                if not (want_logprobs and getattr(e, "param", None) == "logprobs"):
+                    raise
+                log.info("model %s does not support logprobs; confidence will rely on grounding only", self.model)
+                self._no_logprobs.add(self.model)
+                completion = self._parse(markdown, False)
         except OpenAIError as e:
             raise ExtractionError(f"Chyba OpenAI API: {e}") from e
         choice = completion.choices[0]

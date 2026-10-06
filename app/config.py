@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     # Cloud provider — only used when the key is set AND the user opts in per request.
     openai_api_key: str | None = None
-    openai_model: str = "gpt-4o-mini"
+    openai_model: str = "gpt-5.4-mini"
 
     ocr_languages: list[str] = ["cs", "en"]
     # Small GPUs are better left to the LLM; set "auto" or "cuda" if VRAM allows.

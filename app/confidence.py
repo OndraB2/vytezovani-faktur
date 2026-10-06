@@ -214,7 +214,7 @@ def build_report(
             continue
         prob = model_probs.get(path)
         grounded = src.contains(path, value)
-        score = prob if prob is not None else (1.0 if grounded else 0.5)
+        score = prob if prob is not None else 1.0  # no logprobs (some reasoning models): grounding only
         if grounded is False:
             score *= UNGROUNDED_PENALTY
         fields[path] = FieldConfidence(score=round(score, 4), model_prob=prob, grounded=grounded)

@@ -1,0 +1,7 @@
+{
+  "_comment": "Ground-truth fixes where the approved invoice was wrong (checked against the OCR text). Applied in memory only; approved.json files are untouched.",
+  "fa-solaris.pdf": {"invoice_number": "2018-1011"},
+  "faktura-2-vzor.pdf": {"issue_date": "2023-04-21"},
+  "faktura-6-vzor.pdf": {"supplier_ico": "56789012", "supplier_dic": "SK2345678901"},
+  "faktura-cahnges.pdf": {"due_date": "2023-05-06"}
+}

@@ -237,7 +237,9 @@ const confLevel = (x) => (x >= 0.9 ? "high" : x >= 0.6 ? "medium" : "low");
 
 function confTooltip(c) {
   const parts = [];
-  if (c.model_prob != null) parts.push(`Jistota modelu: ${pct(c.model_prob)}`);
+  parts.push(c.model_prob != null
+    ? `Jistota modelu: ${pct(c.model_prob)}`
+    : "Model neposkytuje pravděpodobnosti — skóre jen z ověření v dokumentu");
   parts.push(c.grounded ? "Hodnota nalezena v textu dokumentu" : "Hodnotu nelze ověřit v rozpoznaném textu — zkontrolujte");
   return parts.join("\n");
 }

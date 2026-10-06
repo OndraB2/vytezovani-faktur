@@ -55,7 +55,7 @@ V `.env` nastavte `LANGSMITH_TRACING=true` a `LANGSMITH_API_KEY`. Pak:
   - `approved_without_changes` – zda šla faktura schválit beze změn,
   - `correction` – schválená data (referenční výstup pro tvorbu datasetů a evaluací).
 
-  To umožňuje porovnávat přesnost modelů (např. `qwen2.5:3b` vs. `gpt-4o-mini`) na reálných fakturách.
+  To umožňuje porovnávat přesnost modelů (např. `qwen2.5:3b` vs. `gpt-5.4-mini`; srovnání viz `scripts/benchmark_models.py`) na reálných fakturách.
 
 **Ochrana dat:** LangSmith je cloudová služba. Proto se ve výchozím stavu trasují **jen OpenAI běhy** (data už do cloudu odcházejí). Lokální Ollama běhy se trasují jen s `LANGSMITH_TRACE_LOCAL=true`. `LANGSMITH_HIDE_CONTENT=true` posílá jen metriky bez obsahu faktur. Pro data v EU použijte `LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com`. UI u volby modelu zobrazí „+ LangSmith trace“, pokud se daný běh trasuje.
 

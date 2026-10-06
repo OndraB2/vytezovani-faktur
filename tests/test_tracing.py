@@ -74,3 +74,39 @@ def test_compare_counts_corrections():
 def test_compare_identical_is_perfect():
     inv = Invoice.model_validate({"supplier_ico": "12345679"})
     assert tracing.compare(inv, inv) == (1.0, [])
+
+
+def test_openai_falls_back_without_logprobs(monkeypatch):
+    """Reasoning models reject logprobs with a 400; extraction must retry without them."""
+    import httpx
+    from openai import BadRequestError
+
+    from app import llm
+    from app.schema import InvoiceLLM
+
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
+    p = llm.OpenAIProvider(model="no-logprobs-model")
+    calls = []
+
+    class Msg:
+        refusal = None
+        parsed = InvoiceLLM(supplier_ico="12345679", supplier_dic=None, invoice_number=None, issue_date=None,
+                            due_date=None, total_amount=None, currency=None, line_items=[])
+        content = parsed.model_dump_json()
+
+    class Choice:
+        message, logprobs = Msg, None
+
+    def fake_parse(markdown, logprobs):
+        calls.append(logprobs)
+        if logprobs:
+            req = httpx.Request("POST", "https://api.openai.com")
+            raise BadRequestError("unsupported", response=httpx.Response(400, request=req),
+                                  body={"param": "logprobs"})
+        return type("C", (), {"choices": [Choice]})
+
+    monkeypatch.setattr(p, "_parse", fake_parse)
+    raw = p.extract("text")
+    assert raw.invoice.supplier_ico == "12345679" and raw.logprobs == []
+    p.extract("text")
+    assert calls == [True, False, False]  # remembered: no second failing call

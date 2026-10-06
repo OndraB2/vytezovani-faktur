@@ -73,3 +73,10 @@ def test_grounding_decodes_markdown_entities():
     src = '| 2 ks | Apple iMac 5K 2020 &#124; 27"  | 40 413,22 Kč |'
     inv = Invoice.model_validate({"line_items": [{"name": 'Apple iMac 5K 2020 | 27"'}]})
     assert build_report(inv, src, {}).fields["line_items.0.name"].grounded
+
+
+def test_without_logprobs_grounding_decides():
+    inv = Invoice(invoice_number="FV-2025-0042", total_amount=Decimal("99999"))
+    rep = build_report(inv, SOURCE, {})
+    assert level(rep.fields["invoice_number"].score) == "high"
+    assert level(rep.fields["total_amount"].score) == "medium"
