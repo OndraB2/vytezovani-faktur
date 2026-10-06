@@ -1,0 +1,135 @@
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from app.schema import Invoice, InvoiceLLM, LineItemLLM, from_llm, parse_date
+from app.validation import ico_checksum_ok, validate_invoice
+
+
+def fields(issues, level=None):
+    return {i.field for i in issues if level is None or i.level == level}
+
+
+def valid_invoice(**overrides) -> Invoice:
+    data = dict(
+        supplier_ico="12345679",
+        supplier_dic="CZ12345679",
+        invoice_number="2025001",
+        issue_date=date(2025, 3, 1),
+        due_date=date(2025, 3, 15),
+        total_amount=Decimal("1210"),
+        currency="CZK",
+        line_items=[{"name": "Služba", "quantity": "2", "unit_price": "605", "total": "1210"}],
+    )
+    data.update(overrides)
+    return Invoice.model_validate(data)
+
+
+@pytest.mark.parametrize("ico,ok", [
+    ("12345679", True),
+    ("27082440", True),
+    ("00000019", True),
+    ("12345678", False),
+    ("1234567", False),
+    ("1234567a", False),
+])
+def test_ico_checksum(ico, ok):
+    assert ico_checksum_ok(ico) is ok
+
+
+def test_valid_invoice_has_no_issues():
+    assert validate_invoice(valid_invoice()) == []
+
+
+def test_missing_required_fields():
+    issues = validate_invoice(Invoice())
+    assert {"supplier_ico", "invoice_number", "issue_date", "due_date", "total_amount", "currency"} <= fields(issues, "error")
+
+
+def test_bad_ico_and_dic():
+    issues = validate_invoice(valid_invoice(supplier_ico="12345678", supplier_dic="12345"))
+    assert {"supplier_ico", "supplier_dic"} <= fields(issues, "error")
+
+
+def test_dic_mismatch_is_warning():
+    issues = validate_invoice(valid_invoice(supplier_dic="CZ27082440"))
+    assert "supplier_dic" in fields(issues, "warning")
+
+
+def test_due_before_issue():
+    issues = validate_invoice(valid_invoice(due_date=date(2025, 2, 1)))
+    assert "due_date" in fields(issues, "error")
+
+
+def test_totals_mismatch_warnings():
+    inv = valid_invoice(
+        total_amount=Decimal("999"),
+        line_items=[{"name": "X", "quantity": "2", "unit_price": "10", "total": "25"}],
+    )
+    issues = validate_invoice(inv)
+    assert {"total_amount", "line_items.0.total"} <= fields(issues, "warning")
+
+
+def test_total_with_vat_is_accepted():
+    inv = valid_invoice(
+        total_amount=Decimal("35090"),
+        line_items=[{"name": "X", "quantity": "1", "unit_price": "29000", "total": "29000"}],
+    )
+    assert "total_amount" not in fields(validate_invoice(inv))
+
+
+def test_missing_item_values_flagged():
+    inv = valid_invoice(line_items=[{"name": "X", "quantity": None, "unit_price": "10", "total": "10"}])
+    assert "line_items.0.quantity" in fields(validate_invoice(inv), "warning")
+
+
+def test_schema_normalizes_input():
+    inv = Invoice.model_validate({"supplier_dic": " cz 123 456 79 ", "currency": "czk", "invoice_number": "  "})
+    assert inv.supplier_dic == "CZ12345679"
+    assert inv.currency == "CZK"
+    assert inv.invoice_number is None
+
+
+def test_decimal_exported_as_string():
+    dumped = valid_invoice().model_dump(mode="json")
+    assert dumped["total_amount"] == "1210"
+    assert dumped["issue_date"] == "2025-03-01"
+
+
+@pytest.mark.parametrize("s,expected", [
+    ("2025-03-01", date(2025, 3, 1)),
+    ("1.3.2025", date(2025, 3, 1)),
+    ("01. 03. 2025", date(2025, 3, 1)),
+    ("nonsense", None),
+    (None, None),
+])
+def test_parse_date(s, expected):
+    assert parse_date(s) == expected
+
+
+def test_from_llm_conversion():
+    raw = InvoiceLLM(
+        supplier_ico="123 456 79", supplier_dic="CZ12345679", invoice_number="FV-1",
+        issue_date="1.3.2025", due_date="2025-03-15", total_amount=1210.5, currency="Kč",
+        line_items=[LineItemLLM(name="A", quantity=1, unit_price=1210.5, total=1210.5)],
+    )
+    inv = from_llm(raw)
+    assert inv.supplier_ico == "12345679"
+    assert inv.issue_date == date(2025, 3, 1)
+    assert inv.total_amount == Decimal("1210.5")
+    assert inv.currency == "CZK"
+    assert inv.line_items[0].quantity == Decimal("1")
+
+
+def test_from_llm_amounts_not_in_exponent_notation():
+    raw = InvoiceLLM(
+        supplier_ico=None, supplier_dic=None, invoice_number=None, issue_date=None,
+        due_date=None, total_amount=35090.0, currency=None, line_items=[],
+    )
+    assert from_llm(raw).model_dump(mode="json")["total_amount"] == "35090"
+
+
+def test_exponent_input_serialized_plain():
+    inv = Invoice.model_validate({"total_amount": "3.509E+4"})
+    assert inv.model_dump(mode="json")["total_amount"] == "35090"

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vytěžování faktur</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Vytěžování faktur</h1>
+    <div class="topbar-controls">
+      <label class="inline">Dokument
+        <select id="doc-select"><option value="">— vyberte —</option></select>
+      </label>
+      <label class="inline">Model
+        <select id="provider-select">
+          <option value="ollama">Lokální (Ollama)</option>
+          <option value="openai">OpenAI (cloud)</option>
+        </select>
+      </label>
+      <label class="btn primary">
+        Nahrát fakturu
+        <input id="file-input" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/png,image/jpeg" hidden>
+      </label>
+    </div>
+  </header>
+
+  <main id="empty-state" class="empty">
+    <div id="dropzone" class="dropzone">
+      <p><strong>Přetáhněte sem fakturu</strong> (PDF, JPG, PNG)</p>
+      <p class="muted">nebo použijte tlačítko „Nahrát fakturu“. Zpracování probíhá lokálně na tomto počítači.</p>
+    </div>
+  </main>
+
+  <main id="workspace" class="workspace" hidden>
+    <section class="preview" aria-label="Náhled dokumentu">
+      <iframe id="preview-pdf" title="Náhled faktury" hidden></iframe>
+      <div id="preview-img-wrap" class="img-wrap" hidden>
+        <img id="preview-img" alt="Náhled faktury">
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Vytěžená data">
+      <div class="panel-head">
+        <div>
+          <div id="doc-name" class="doc-name"></div>
+          <div id="doc-status" class="status"></div>
+        </div>
+        <div class="actions">
+          <button id="btn-reextract" class="btn" type="button">Znovu vytěžit</button>
+          <button id="btn-delete" class="btn danger" type="button">Smazat</button>
+        </div>
+      </div>
+
+      <div id="processing" class="processing" hidden>
+        <div class="spinner"></div>
+        <p>Probíhá rozpoznání textu a vytěžování dat…<br><span class="muted">První běh stahuje OCR modely a může trvat několik minut.</span></p>
+      </div>
+
+      <div id="error-box" class="alert error" hidden></div>
+
+      <form id="invoice-form" autocomplete="off" hidden>
+        <fieldset id="form-fields">
+          <h2>Dodavatel a doklad</h2>
+          <div class="grid">
+            <div class="field" data-field="supplier_ico">
+              <label for="f-supplier_ico">IČO dodavatele</label>
+              <input id="f-supplier_ico" name="supplier_ico" inputmode="numeric" maxlength="8">
+              <small class="msg"></small>
+            </div>
+            <div class="field" data-field="supplier_dic">
+              <label for="f-supplier_dic">DIČ dodavatele</label>
+              <input id="f-supplier_dic" name="supplier_dic">
+              <small class="msg"></small>
+            </div>
+            <div class="field" data-field="invoice_number">
+              <label for="f-invoice_number">Číslo faktury</label>
+              <input id="f-invoice_number" name="invoice_number">
+              <small class="msg"></small>
+            </div>
+            <div class="field" data-field="issue_date">
+              <label for="f-issue_date">Datum vystavení</label>
+              <input id="f-issue_date" name="issue_date" type="date">
+              <small class="msg"></small>
+            </div>
+            <div class="field" data-field="due_date">
+              <label for="f-due_date">Datum splatnosti</label>
+              <input id="f-due_date" name="due_date" type="date">
+              <small class="msg"></small>
+            </div>
+            <div class="field" data-field="total_amount">
+              <label for="f-total_amount">Celková částka</label>
+              <input id="f-total_amount" name="total_amount" inputmode="decimal">
+              <small class="msg"></small>
+            </div>
+            <div class="field" data-field="currency">
+              <label for="f-currency">Měna</label>
+              <input id="f-currency" name="currency" list="currencies" maxlength="3">
+              <datalist id="currencies">
+                <option value="CZK"><option value="EUR"><option value="USD"><option value="GBP"><option value="PLN">
+              </datalist>
+              <small class="msg"></small>
+            </div>
+          </div>
+
+          <h2>Položky</h2>
+          <div class="table-wrap">
+            <table class="items">
+              <thead>
+                <tr><th>Název</th><th class="num">Počet</th><th class="num">Cena/ks</th><th class="num">Celkem</th><th></th></tr>
+              </thead>
+              <tbody id="items-body"></tbody>
+            </table>
+          </div>
+          <button id="btn-add-item" class="btn small" type="button">+ Přidat položku</button>
+          <small id="items-msg" class="msg block"></small>
+        </fieldset>
+
+        <details class="raw">
+          <summary>Rozpoznaný text dokumentu</summary>
+          <pre id="raw-text"></pre>
+        </details>
+
+        <div class="form-footer">
+          <div id="issue-summary" class="muted"></div>
+          <div class="actions">
+            <button id="btn-save" class="btn" type="button">Uložit rozpracované</button>
+            <button id="btn-approve" class="btn primary" type="submit">Schválit</button>
+            <button id="btn-reopen" class="btn" type="button" hidden>Upravit znovu</button>
+            <a id="btn-export" class="btn primary" hidden>Stáhnout JSON</a>
+          </div>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <template id="item-row">
+    <tr>
+      <td><input data-k="name" aria-label="Název položky"></td>
+      <td><input data-k="quantity" class="num" inputmode="decimal" aria-label="Počet"></td>
+      <td><input data-k="unit_price" class="num" inputmode="decimal" aria-label="Cena za kus"></td>
+      <td><input data-k="total" class="num" inputmode="decimal" aria-label="Celkem"></td>
+      <td><button type="button" class="icon-btn" data-remove aria-label="Odebrat položku">×</button></td>
+    </tr>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>

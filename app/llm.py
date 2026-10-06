@@ -1,0 +1,121 @@
+"""Semantic parsing: extracted Markdown -> structured Invoice.
+
+OllamaProvider is the default and keeps data on this machine. OpenAIProvider
+is a cloud opt-in: it receives only the extracted text, never the original file.
+"""
+
+import logging
+
+import httpx
+from pydantic import ValidationError
+
+from .config import settings
+from .schema import ExtractionInfo, Invoice, InvoiceLLM, from_llm
+
+log = logging.getLogger(__name__)
+
+SYSTEM_PROMPT = """Jsi systém pro vytěžování dat z přijatých faktur.
+Dostaneš text faktury převedený do Markdownu (tabulky jsou zachovány).
+Vrať POUZE JSON podle zadaného schématu. Pravidla:
+- Údaje se týkají DODAVATELE (prodávající / vystavitel), nikoli odběratele.
+- IČO = 8 číslic bez mezer. DIČ včetně prefixu země (např. CZ12345678).
+- Data vrať ve formátu YYYY-MM-DD.
+- total_amount = celková částka k úhradě včetně DPH, jako číslo (desetinná tečka, bez mezer a měny).
+- currency = ISO 4217 kód (Kč -> CZK, € -> EUR).
+- line_items = řádky tabulky položek; quantity = počet/množství, unit_price = cena za jednotku, total = cena řádku.
+- Nevymýšlej si: pokud údaj v textu není, vrať null."""
+
+
+class ExtractionError(RuntimeError):
+    pass
+
+
+def _user_prompt(markdown: str) -> str:
+    return f"Text faktury:\n\n{markdown}"
+
+
+class OllamaProvider:
+    name = "ollama"
+
+    def __init__(self, model: str | None = None):
+        self.model = model or settings.ollama_model
+
+    def _chat(self, messages: list[dict]) -> str:
+        resp = httpx.post(
+            f"{settings.ollama_url}/api/chat",
+            json={
+                "model": self.model,
+                "messages": messages,
+                "format": InvoiceLLM.model_json_schema(),
+                "stream": False,
+                "options": {"temperature": 0, "num_ctx": 8192},
+            },
+            timeout=settings.ollama_timeout_s,
+        )
+        resp.raise_for_status()
+        return resp.json()["message"]["content"]
+
+    def extract(self, markdown: str) -> Invoice:
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": _user_prompt(markdown)},
+        ]
+        content = ""
+        for attempt in range(2):
+            try:
+                content = self._chat(messages)
+                return from_llm(InvoiceLLM.model_validate_json(content))
+            except ValidationError as e:
+                log.warning("Ollama output failed validation (attempt %d)", attempt + 1)
+                messages += [
+                    {"role": "assistant", "content": content},
+                    {"role": "user", "content": f"Výstup neodpovídá schématu: {e}. Oprav ho a vrať jen JSON."},
+                ]
+            except httpx.HTTPError as e:
+                raise ExtractionError(f"Ollama není dostupná: {e}") from e
+        raise ExtractionError("Model nevrátil platný JSON ani po opakování")
+
+
+class OpenAIProvider:
+    name = "openai"
+
+    def __init__(self, model: str | None = None):
+        if not settings.openai_enabled:
+            raise ExtractionError("OpenAI není nakonfigurováno (chybí OPENAI_API_KEY)")
+        from openai import OpenAI
+
+        self.client = OpenAI(api_key=settings.openai_api_key)
+        self.model = model or settings.openai_model
+
+    def extract(self, markdown: str) -> Invoice:
+        from openai import OpenAIError
+
+        try:
+            completion = self.client.chat.completions.parse(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": _user_prompt(markdown)},
+                ],
+                response_format=InvoiceLLM,
+            )
+        except OpenAIError as e:
+            raise ExtractionError(f"Chyba OpenAI API: {e}") from e
+        msg = completion.choices[0].message
+        if msg.refusal or msg.parsed is None:
+            raise ExtractionError(f"OpenAI odmítl/nevrátil výsledek: {msg.refusal}")
+        return from_llm(msg.parsed)
+
+
+def get_provider(name: str):
+    if name == "ollama":
+        return OllamaProvider()
+    if name == "openai":
+        return OpenAIProvider()
+    raise ExtractionError(f"Neznámý provider: {name}")
+
+
+def extract_invoice(markdown: str, provider: str) -> tuple[Invoice, ExtractionInfo]:
+    p = get_provider(provider)
+    invoice = p.extract(markdown)
+    return invoice, ExtractionInfo(provider=p.name, model=p.model)

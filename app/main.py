@@ -1,0 +1,269 @@
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ValidationError
+
+from . import storage
+from .config import BASE_DIR, settings
+from .extraction import extract_markdown
+from .llm import ExtractionError, extract_invoice
+from .schema import ExportEnvelope, Invoice
+from .validation import Issue, validate_invoice
+
+# Log only document IDs and states — never invoice content.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("invoices")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Background jobs don't survive a restart — don't leave documents stuck.
+    for meta in storage.list_all():
+        if meta.status == "processing":
+            meta.status, meta.error = "failed", "Zpracování přerušeno restartem serveru"
+            storage.save_meta(meta)
+    yield
+
+
+app = FastAPI(title="Vytěžování faktur", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
+
+MAGIC = {
+    "pdf": (b"%PDF-",),
+    "png": (b"\x89PNG\r\n\x1a\n",),
+    "jpg": (b"\xff\xd8\xff",),
+}
+EXT_ALIASES = {"jpeg": "jpg"}
+MEDIA_TYPES = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg"}
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+    # Revalidate everything: UI updates show up immediately and invoice data isn't kept in caches.
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+# --- helpers -----------------------------------------------------------------
+
+def _get_meta(doc_id: str) -> storage.DocumentMeta:
+    if not storage.exists(doc_id):
+        raise HTTPException(404, "Dokument nenalezen")
+    return storage.load_meta(doc_id)
+
+
+def _check_provider(provider: str, cloud_consent: bool) -> None:
+    if provider == "openai":
+        if not settings.openai_enabled:
+            raise HTTPException(400, "OpenAI není nakonfigurováno (nastavte OPENAI_API_KEY v .env)")
+        if not cloud_consent:
+            raise HTTPException(400, "Pro odeslání textu faktury do cloudu je nutný výslovný souhlas")
+    elif provider != "ollama":
+        raise HTTPException(400, f"Neznámý provider: {provider}")
+
+
+def _pydantic_issues(e: ValidationError) -> list[dict]:
+    return [
+        {"field": ".".join(str(p) for p in err["loc"]), "level": "error", "message": err["msg"]}
+        for err in e.errors()
+    ]
+
+
+def process_document(doc_id: str, provider: str) -> None:
+    meta = storage.load_meta(doc_id)
+    meta.status, meta.error = "processing", None
+    storage.save_meta(meta)
+    try:
+        md = storage.load_markdown(doc_id)
+        if md is None:
+            log.info("doc %s: running layout/OCR extraction", doc_id)
+            md = extract_markdown(storage.original_path(meta))
+            storage.save_markdown(doc_id, md)
+        log.info("doc %s: semantic parsing via %s", doc_id, provider)
+        invoice, info = extract_invoice(md, provider)
+        storage.save_draft(doc_id, invoice)
+        meta.status, meta.extraction = "parsed", info
+    except ExtractionError as e:
+        meta.status, meta.error = "failed", str(e)
+    except Exception as e:  # noqa: BLE001 — surface any pipeline failure to the UI
+        log.exception("doc %s: processing failed", doc_id)
+        meta.status, meta.error = "failed", f"Zpracování selhalo: {type(e).__name__}: {e}"
+    storage.save_meta(meta)
+    log.info("doc %s: %s", doc_id, meta.status)
+
+
+# --- API ---------------------------------------------------------------------
+
+@app.get("/api/config")
+def get_config():
+    return {
+        "openai_enabled": settings.openai_enabled,
+        "ollama_model": settings.ollama_model,
+        "openai_model": settings.openai_model,
+        "max_upload_mb": settings.max_upload_mb,
+    }
+
+
+@app.get("/api/documents")
+def list_documents():
+    return [m.model_dump(mode="json") for m in storage.list_all()]
+
+
+@app.post("/api/documents", status_code=201)
+async def upload_document(
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    provider: str = Form("ollama"),
+    cloud_consent: bool = Form(False),
+):
+    _check_provider(provider, cloud_consent)
+    ext = (file.filename or "").rsplit(".", 1)[-1].lower()
+    ext = EXT_ALIASES.get(ext, ext)
+    if ext not in MAGIC:
+        raise HTTPException(415, "Podporované formáty: PDF, JPG, PNG")
+    limit = settings.max_upload_mb * 1024 * 1024
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(413, f"Soubor je větší než {settings.max_upload_mb} MB")
+    if not content.startswith(MAGIC[ext]):
+        raise HTTPException(415, "Obsah souboru neodpovídá jeho příponě")
+
+    meta = storage.create(file.filename or f"faktura.{ext}", ext, content)
+    log.info("doc %s: uploaded (%s, %d B)", meta.id, ext, len(content))
+    background.add_task(process_document, meta.id, provider)
+    return meta.model_dump(mode="json")
+
+
+class ExtractRequest(BaseModel):
+    provider: str = "ollama"
+    cloud_consent: bool = False
+
+
+@app.post("/api/documents/{doc_id}/extract", status_code=202)
+def reextract(doc_id: str, req: ExtractRequest, background: BackgroundTasks):
+    meta = _get_meta(doc_id)
+    if meta.status == "processing":
+        raise HTTPException(409, "Dokument se právě zpracovává")
+    _check_provider(req.provider, req.cloud_consent)
+    background.add_task(process_document, doc_id, req.provider)
+    return {"status": "processing"}
+
+
+@app.get("/api/documents/{doc_id}")
+def get_document(doc_id: str):
+    meta = _get_meta(doc_id)
+    draft = storage.load_draft(doc_id)
+    approved = None
+    if meta.status == "approved":
+        approved = ExportEnvelope.model_validate_json(storage.approved_path(doc_id).read_text("utf-8"))
+        draft = approved.invoice
+    return {
+        "meta": meta.model_dump(mode="json"),
+        "invoice": draft.model_dump(mode="json") if draft else None,
+        "issues": [i.model_dump() for i in validate_invoice(draft)] if draft else [],
+        "markdown": storage.load_markdown(doc_id),
+        "approved_at": approved.approved_at.isoformat() if approved else None,
+    }
+
+
+@app.post("/api/documents/{doc_id}/validate")
+def validate_draft(doc_id: str, data: dict[str, Any]):
+    """Live validation while the reviewer edits — never fails, returns issues."""
+    _get_meta(doc_id)
+    try:
+        inv = Invoice.model_validate(data)
+    except ValidationError as e:
+        return {"issues": _pydantic_issues(e)}
+    return {"issues": [i.model_dump() for i in validate_invoice(inv)]}
+
+
+@app.put("/api/documents/{doc_id}/draft")
+def save_draft(doc_id: str, data: dict[str, Any]):
+    meta = _get_meta(doc_id)
+    if meta.status == "approved":
+        raise HTTPException(409, "Dokument je již schválen")
+    try:
+        inv = Invoice.model_validate(data)
+    except ValidationError as e:
+        return JSONResponse(status_code=422, content={"detail": _pydantic_issues(e)})
+    storage.save_draft(doc_id, inv)
+    return {"ok": True}
+
+
+@app.post("/api/documents/{doc_id}/approve")
+def approve(doc_id: str, data: dict[str, Any]):
+    meta = _get_meta(doc_id)
+    if meta.status == "processing":
+        raise HTTPException(409, "Dokument se právě zpracovává")
+    try:
+        inv = Invoice.model_validate(data)
+    except ValidationError as e:
+        return JSONResponse(status_code=422, content={"detail": _pydantic_issues(e)})
+    env = ExportEnvelope(
+        document_id=doc_id,
+        source_filename=meta.source_filename,
+        approved_at=datetime.now(timezone.utc),
+        extraction=meta.extraction,
+        invoice=inv,
+    )
+    storage.save_draft(doc_id, inv)
+    storage.save_approved(env)
+    meta.status = "approved"
+    storage.save_meta(meta)
+    log.info("doc %s: approved", doc_id)
+    issues: list[Issue] = validate_invoice(inv)
+    return {"ok": True, "warnings": [i.model_dump() for i in issues]}
+
+
+@app.post("/api/documents/{doc_id}/reopen")
+def reopen(doc_id: str):
+    meta = _get_meta(doc_id)
+    if meta.status != "approved":
+        raise HTTPException(409, "Dokument není schválen")
+    meta.status = "parsed"
+    storage.save_meta(meta)
+    return {"ok": True}
+
+
+@app.get("/api/documents/{doc_id}/file")
+def get_file(doc_id: str):
+    meta = _get_meta(doc_id)
+    return FileResponse(
+        storage.original_path(meta),
+        media_type=MEDIA_TYPES[meta.ext],
+        content_disposition_type="inline",
+        filename=f"original.{meta.ext}",
+    )
+
+
+@app.get("/api/documents/{doc_id}/export")
+def export(doc_id: str):
+    meta = _get_meta(doc_id)
+    if meta.status != "approved":
+        raise HTTPException(409, "Export je možný až po schválení")
+    stem = meta.source_filename.rsplit(".", 1)[0]
+    return FileResponse(
+        storage.approved_path(doc_id),
+        media_type="application/json",
+        filename=f"{stem}.json",
+    )
+
+
+@app.delete("/api/documents/{doc_id}", status_code=204)
+def delete_document(doc_id: str):
+    meta = _get_meta(doc_id)
+    if meta.status == "processing":
+        raise HTTPException(409, "Dokument se právě zpracovává")
+    storage.delete(doc_id)
+    log.info("doc %s: deleted", doc_id)
+
+
+app.mount("/", StaticFiles(directory=BASE_DIR / "static", html=True), name="static")
