@@ -61,9 +61,10 @@ def _get_meta(doc_id: str) -> storage.DocumentMeta:
 
 
 def _check_provider(provider: str, cloud_consent: bool) -> None:
-    if provider == "openai":
-        if not settings.openai_enabled:
-            raise HTTPException(400, "OpenAI není nakonfigurováno (nastavte OPENAI_API_KEY v .env)")
+    cloud = {"openai": settings.openai_enabled, "groq": settings.groq_enabled}
+    if provider in cloud:
+        if not cloud[provider]:
+            raise HTTPException(400, f"{provider} není nakonfigurováno (nastavte {provider.upper()}_API_KEY v .env)")
         if not cloud_consent:
             raise HTTPException(400, "Pro odeslání textu faktury do cloudu je nutný výslovný souhlas")
     elif provider != "ollama":
@@ -126,6 +127,8 @@ def get_config():
         "openai_enabled": settings.openai_enabled,
         "ollama_model": settings.ollama_model,
         "openai_model": settings.openai_model,
+        "groq_enabled": settings.groq_enabled,
+        "groq_model": settings.groq_model,
         "langsmith_enabled": settings.langsmith_enabled,
         "langsmith_trace_local": settings.langsmith_trace_local,
         "max_upload_mb": settings.max_upload_mb,

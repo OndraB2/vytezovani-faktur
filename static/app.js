@@ -45,18 +45,22 @@ function toast(msg, isError = false) {
   toastTimer = setTimeout(() => (t.hidden = true), isError ? 6000 : 3000);
 }
 
-function confirmCloud() {
+const CLOUD_PROVIDERS = { openai: "OpenAI", groq: "Groq" };
+
+function confirmCloud(provider) {
+  const name = CLOUD_PROVIDERS[provider];
   const ls = state.config?.langsmith_enabled ? " a pro monitoring do LangSmith" : "";
   return confirm(
-    `Zvolili jste OpenAI (cloud).\n\nRozpoznaný text faktury bude odeslán na servery OpenAI${ls} mimo tento počítač. ` +
+    `Zvolili jste ${name} (cloud).\n\nRozpoznaný text faktury bude odeslán na servery ${name}${ls} mimo tento počítač. ` +
     "Originální soubor se neodesílá.\n\nPokračovat?"
   );
 }
 
 function selectedProvider() {
   const provider = $("#provider-select").value;
-  if (provider === "openai" && !confirmCloud()) return null;
-  return { provider, cloud_consent: provider === "openai" };
+  const cloud = provider in CLOUD_PROVIDERS;
+  if (cloud && !confirmCloud(provider)) return null;
+  return { provider, cloud_consent: cloud };
 }
 
 // --- Document list -----------------------------------------------------------
@@ -564,8 +568,9 @@ $("#file-input").addEventListener("change", (e) => {
 $("#doc-select").addEventListener("change", (e) => openDoc(e.target.value));
 
 $("#provider-select").addEventListener("change", (e) => {
-  if (e.target.value === "openai" && !state.config?.openai_enabled) {
-    toast("OpenAI není nakonfigurováno — nastavte OPENAI_API_KEY v souboru .env", true);
+  const p = e.target.value;
+  if (p in CLOUD_PROVIDERS && !state.config?.[`${p}_enabled`]) {
+    toast(`${CLOUD_PROVIDERS[p]} není nakonfigurováno — nastavte ${p.toUpperCase()}_API_KEY v souboru .env`, true);
     e.target.value = "ollama";
   }
 });
@@ -720,13 +725,15 @@ window.addEventListener("drop", (e) => {
 (async function init() {
   try {
     state.config = await api("/api/config");
-    const opt = $('#provider-select option[value="openai"]');
-    if (!state.config.openai_enabled) opt.textContent += " — nenakonfigurováno";
-    opt.textContent = opt.textContent.replace("OpenAI", `OpenAI ${state.config.openai_model}`);
+    for (const [p, name] of Object.entries(CLOUD_PROVIDERS)) {
+      const opt = $(`#provider-select option[value="${p}"]`);
+      opt.textContent = opt.textContent.replace(name, `${name} ${state.config[`${p}_model`]}`);
+      if (!state.config[`${p}_enabled`]) opt.textContent += " — nenakonfigurováno";
+      if (state.config.langsmith_enabled) opt.textContent += " + LangSmith trace";
+    }
     const traceLocal = state.config.langsmith_enabled && state.config.langsmith_trace_local;
     $('#provider-select option[value="ollama"]').textContent =
       `Lokální (Ollama ${state.config.ollama_model})` + (traceLocal ? " + LangSmith trace" : "");
-    if (state.config.langsmith_enabled) opt.textContent += " + LangSmith trace";
     await refreshList();
   } catch (e) {
     toast(`Server nedostupný: ${e.message}`, true);

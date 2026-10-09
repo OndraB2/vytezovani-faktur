@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     # Cloud provider — only used when the key is set AND the user opts in per request.
     openai_api_key: str | None = None
     openai_model: str = "gpt-5.4-mini"
+    # Groq: OpenAI-compatible API. Needs a model with strict json_schema (gpt-oss, qwen); no logprobs on Groq.
+    groq_api_key: str | None = None
+    groq_model: str = "openai/gpt-oss-20b"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
 
     ocr_languages: list[str] = ["cs", "en"]
     # Small GPUs are better left to the LLM; set "auto" or "cuda" if VRAM allows.
@@ -34,6 +38,10 @@ class Settings(BaseSettings):
     @property
     def openai_enabled(self) -> bool:
         return bool(self.openai_api_key)
+
+    @property
+    def groq_enabled(self) -> bool:
+        return bool(self.groq_api_key)
 
     @property
     def langsmith_enabled(self) -> bool:

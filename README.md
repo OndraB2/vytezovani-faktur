@@ -9,6 +9,7 @@ Prototyp lokální aplikace, která z přijaté faktury (PDF, JPG, PNG) vytěž�
 3. **Sémantické parsování** – LLM převede text na strukturu podle JSON schématu:
    - **Ollama (výchozí)** – lokální model, data neopouštějí počítač.
    - **OpenAI (volitelně)** – jen pokud je v `.env` nastaven `OPENAI_API_KEY` **a** uživatel v UI výslovně souhlasí. Odesílá se pouze rozpoznaný text, ne originální soubor.
+   - **Groq (volitelně)** – stejná pravidla s `GROQ_API_KEY`; výchozí model `openai/gpt-oss-20b` (strict JSON schéma). Groq nevrací logprobs, takže jistota vychází jen ze shody hodnot s textem.
 4. **Validace** – deterministické kontroly: kontrolní součet IČO, formát DIČ (a shoda s IČO), splatnost ≥ vystavení, počet × cena = řádek, součet řádků vs. celková částka, ISO kód měny, povinná pole.
 5. **Kontrola člověkem** – vlevo náhled dokumentu, vpravo editovatelný formulář a tabulka položek. Problémová pole jsou zvýrazněna a validace běží průběžně při úpravách. Viz [Zvýraznění hodnot v dokumentu](#zvýraznění-hodnot-v-dokumentu).
 6. **Schválení a export** – po schválení se uloží `approved.json` a je ke stažení.
@@ -122,7 +123,7 @@ app/
   schema.py      Pydantic modely (Invoice, export, schéma pro LLM)
   extraction.py  Docling – layout + OCR → Markdown, pozice slov, náhledy stránek
   layout.py      rozpoznané hodnoty na stránce a box, ze kterého je vyplněné každé pole
-  llm.py         Ollama / OpenAI provider
+  llm.py         Ollama / OpenAI / Groq provider
   validation.py  business kontroly
   storage.py     lokální úložiště dokumentů
 static/          UI (HTML/CSS/JS, bez build kroku)

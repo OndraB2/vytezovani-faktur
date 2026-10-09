@@ -111,3 +111,30 @@ def test_openai_falls_back_without_logprobs(monkeypatch):
     assert raw.invoice.supplier_ico == "12345679" and raw.logprobs == []
     p.extract("text")
     assert calls == [True, False, False]  # remembered: no second failing call
+
+
+def test_groq_never_requests_logprobs(monkeypatch):
+    """Groq rejects logprobs on every model; the request must not include them."""
+    from app import llm
+    from app.schema import InvoiceLLM
+
+    monkeypatch.setattr(settings, "groq_api_key", "gsk-test")
+    p = llm.get_provider("groq")
+    assert (p.name, p.model) == ("groq", settings.groq_model)
+    assert str(p.client.base_url).startswith("https://api.groq.com/openai/v1")
+    sent = {}
+
+    parsed = InvoiceLLM(supplier_ico="12345679", supplier_dic=None, invoice_number=None, issue_date=None,
+                        due_date=None, subtotal=None, vat_rate=None, vat_amount=None,
+                        total_amount=None, currency=None, line_items=[])
+    msg = type("M", (), {"refusal": None, "parsed": parsed, "content": parsed.model_dump_json()})
+    choice = type("Ch", (), {"message": msg, "logprobs": None})
+
+    def fake_create(**kwargs):
+        sent.update(kwargs)
+        return type("C", (), {"choices": [choice]})
+
+    monkeypatch.setattr(p.client.chat.completions, "parse", fake_create)
+    raw = p.extract("text")
+    assert "logprobs" not in sent and sent["response_format"] is InvoiceLLM
+    assert raw.invoice.supplier_ico == "12345679" and raw.logprobs == []

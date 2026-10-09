@@ -21,7 +21,7 @@ from langsmith import tracing_context
 
 from app import storage
 from app.confidence import build_report, level, model_probabilities
-from app.llm import ExtractionError, OllamaProvider, OpenAIProvider
+from app.llm import ExtractionError, GroqProvider, OllamaProvider, OpenAIProvider
 from app.schema import ExportEnvelope, Invoice
 
 SCALARS = ("supplier_ico", "supplier_dic", "invoice_number", "issue_date", "due_date", "total_amount", "currency")
@@ -86,7 +86,8 @@ def score(got: Invoice, truth: Invoice) -> dict[str, bool]:
 
 def make(spec: str):
     provider, model = spec.split(":", 1)
-    return OllamaProvider(model) if provider == "ollama" else OpenAIProvider(model)
+    providers = {"ollama": OllamaProvider, "openai": OpenAIProvider, "groq": GroqProvider}
+    return providers[provider](model)
 
 
 def main(specs: list[str]) -> None:

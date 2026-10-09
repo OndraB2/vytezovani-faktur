@@ -1,7 +1,7 @@
 """Semantic parsing: extracted Markdown -> structured Invoice.
 
-OllamaProvider is the default and keeps data on this machine. OpenAIProvider
-is a cloud opt-in: it receives only the extracted text, never the original file.
+OllamaProvider is the default and keeps data on this machine. OpenAIProvider and
+GroqProvider are cloud opt-ins: they receive only the extracted text, never the original file.
 """
 
 import logging
@@ -106,6 +106,7 @@ class OllamaProvider:
 
 class OpenAIProvider:
     name = "openai"
+    supports_logprobs = True
     # Reasoning models (e.g. gpt-6-sol) reject logprobs; remember them to avoid a failing call each time.
     _no_logprobs: set[str] = set()
 
@@ -133,7 +134,7 @@ class OpenAIProvider:
     def extract(self, markdown: str) -> RawExtraction:
         from openai import BadRequestError, OpenAIError
 
-        want_logprobs = self.model not in self._no_logprobs
+        want_logprobs = self.supports_logprobs and self.model not in self._no_logprobs
         try:
             try:
                 completion = self._parse(markdown, want_logprobs)
@@ -144,11 +145,11 @@ class OpenAIProvider:
                 self._no_logprobs.add(self.model)
                 completion = self._parse(markdown, False)
         except OpenAIError as e:
-            raise ExtractionError(f"Chyba OpenAI API: {e}") from e
+            raise ExtractionError(f"Chyba {self.name} API: {e}") from e
         choice = completion.choices[0]
         msg = choice.message
         if msg.refusal or msg.parsed is None:
-            raise ExtractionError(f"OpenAI odmítl/nevrátil výsledek: {msg.refusal}")
+            raise ExtractionError(f"{self.name} odmítl/nevrátil výsledek: {msg.refusal}")
         logprobs = [
             {"token": t.token, "logprob": t.logprob, "bytes": t.bytes}
             for t in (choice.logprobs.content if choice.logprobs and choice.logprobs.content else [])
@@ -156,11 +157,30 @@ class OpenAIProvider:
         return RawExtraction(from_llm(msg.parsed), msg.content or "", logprobs)
 
 
+class GroqProvider(OpenAIProvider):
+    """Groq's OpenAI-compatible API. Strict json_schema works only for some models (gpt-oss, qwen);
+    logprobs are not supported by any Groq model, so confidence relies on grounding only."""
+
+    name = "groq"
+    supports_logprobs = False
+
+    def __init__(self, model: str | None = None):
+        if not settings.groq_enabled:
+            raise ExtractionError("Groq není nakonfigurováno (chybí GROQ_API_KEY)")
+        from langsmith.wrappers import wrap_openai
+        from openai import OpenAI
+
+        self.client = wrap_openai(OpenAI(api_key=settings.groq_api_key, base_url=settings.groq_base_url))
+        self.model = model or settings.groq_model
+
+
 def get_provider(name: str):
     if name == "ollama":
         return OllamaProvider()
     if name == "openai":
         return OpenAIProvider()
+    if name == "groq":
+        return GroqProvider()
     raise ExtractionError(f"Neznámý provider: {name}")
 
 
