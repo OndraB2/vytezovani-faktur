@@ -35,6 +35,16 @@
 
   <main id="workspace" class="workspace" hidden>
     <section class="preview" aria-label="Náhled dokumentu">
+      <div id="viewer" class="viewer" hidden>
+        <div class="viewer-bar">
+          <button class="btn small" type="button" data-zoom="-1" aria-label="Zmenšit">−</button>
+          <button class="btn small" type="button" data-zoom="0">Na šířku</button>
+          <button class="btn small" type="button" data-zoom="1" aria-label="Zvětšit">+</button>
+          <span class="muted viewer-hint">Klikněte do pole a pak na hodnotu v dokumentu</span>
+          <a id="btn-original" class="btn small" target="_blank" rel="noopener">Originál ↗</a>
+        </div>
+        <div id="pages" class="pages"></div>
+      </div>
       <iframe id="preview-pdf" title="Náhled faktury" hidden></iframe>
       <div id="preview-img-wrap" class="img-wrap" hidden>
         <img id="preview-img" alt="Náhled faktury">
@@ -156,6 +166,15 @@
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <svg id="link-layer" class="link-layer" aria-hidden="true">
+    <defs>
+      <marker id="link-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0,0 L10,5 L0,10 z"></path>
+      </marker>
+    </defs>
+    <path id="link-path" marker-end="url(#link-head)" hidden></path>
+  </svg>
 
   <template id="item-row">
     <tr>

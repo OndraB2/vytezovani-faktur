@@ -5,12 +5,12 @@ Prototyp lokální aplikace, která z přijaté faktury (PDF, JPG, PNG) vytěž�
 ## Jak to funguje
 
 1. **Nahrání** – soubor se ověří (přípona + magic bytes, max. 20 MB) a uloží do `data/<uuid>/`.
-2. **Extrakce textu a struktury** – [Docling](https://github.com/docling-project/docling) provede analýzu layoutu (nadpisy, bloky, tabulky) a OCR (EasyOCR, čeština + angličtina). Výstupem je Markdown se zachovanými tabulkami.
+2. **Extrakce textu a struktury** – [Docling](https://github.com/docling-project/docling) provede analýzu layoutu (nadpisy, bloky, tabulky) a OCR (EasyOCR, čeština + angličtina). Výstupem je Markdown se zachovanými tabulkami a navíc pozice rozpoznaných slov (`layout.json`) a náhledy stránek PDF (`page-N.webp`) pro zvýraznění hodnot v UI.
 3. **Sémantické parsování** – LLM převede text na strukturu podle JSON schématu:
    - **Ollama (výchozí)** – lokální model, data neopouštějí počítač.
    - **OpenAI (volitelně)** – jen pokud je v `.env` nastaven `OPENAI_API_KEY` **a** uživatel v UI výslovně souhlasí. Odesílá se pouze rozpoznaný text, ne originální soubor.
 4. **Validace** – deterministické kontroly: kontrolní součet IČO, formát DIČ (a shoda s IČO), splatnost ≥ vystavení, počet × cena = řádek, součet řádků vs. celková částka, ISO kód měny, povinná pole.
-5. **Kontrola člověkem** – vlevo náhled dokumentu, vpravo editovatelný formulář a tabulka položek. Problémová pole jsou zvýrazněna a validace běží průběžně při úpravách.
+5. **Kontrola člověkem** – vlevo náhled dokumentu, vpravo editovatelný formulář a tabulka položek. Problémová pole jsou zvýrazněna a validace běží průběžně při úpravách. Viz [Zvýraznění hodnot v dokumentu](#zvýraznění-hodnot-v-dokumentu).
 6. **Schválení a export** – po schválení se uloží `approved.json` a je ke stažení.
 
 Vytěžovaná pole: IČO a DIČ dodavatele, číslo faktury, datum vystavení a splatnosti, celková částka a měna, řádkové položky (název, počet, jednotková cena, celkem).
@@ -44,6 +44,16 @@ U každého vytěženého pole UI zobrazuje, nakolik si je systém hodnotou jist
 - **Ověření v dokumentu** – zda se hodnota (po normalizaci formátů čísel, dat, měny) skutečně vyskytuje v rozpoznaném textu. Pokud ne, skóre se sníží ×0,65 – odhalí to halucinace i chyby OCR.
 
 Nahoře je průměrná jistota, počet hodnot k ověření a kvalita rozpoznání z Doclingu. Barva souhrnu odpovídá nejméně jistému poli. Po ruční úpravě se u pole místo skóre zobrazí „upraveno“. Prázdné hodnoty skóre nemají (chybějící údaje hlásí validace). Pokud je zapnutý LangSmith, ukládá se `confidence_overall` do metadat běhu – s feedbackem z oprav lze ověřit, jak dobře jistota předpovídá chyby.
+
+## Zvýraznění hodnot v dokumentu
+
+Náhled ukazuje stránky s rozpoznanými hodnotami (data, částky, kódy, měny) jako boxy. Hodnoty, ze kterých jsou vyplněná pole, jsou zvýrazněné výrazně (tooltip ukáže pole), ostatní jen jemně.
+
+- **Klik do pole** – zůstanou vidět jen hodnoty, které se do pole hodí, a šipka ukáže box, ze kterého hodnota pochází. Pole bez šipky obsahuje hodnotu, která v dokumentu není.
+- **Klik na jiný box** – pole převezme jeho hodnotu (datum → ISO, „35 090,00“ → 35090, „Kč“ → CZK).
+- **Klik na zvýrazněný box** bez vybraného pole – přejde na pole, které z něj bylo vyplněno. Esc výběr zruší.
+
+LLM pracuje s Markdownem, takže zdroj hodnoty se dohledává zpětně (`app/layout.py`): hodnota pole se porovná s hodnotami na stránce (stejná normalizace jako ověření v dokumentu). Když se vyskytuje víckrát, rozhodnou popisky vedle ní („Datum vystavení“ vs. „DUZP“, „Číslo faktury“ vs. „Variabilní symbol“) a u položek řádek tabulky. Dokumenty zpracované před zavedením zvýraznění ukazují původní náhled; po „Znovu vytěžit“ proběhne OCR znovu a zvýraznění se doplní.
 
 ## Monitoring (LangSmith, volitelné)
 
@@ -110,7 +120,8 @@ app/
   main.py        FastAPI – API endpointy a statické UI
   config.py      nastavení (.env)
   schema.py      Pydantic modely (Invoice, export, schéma pro LLM)
-  extraction.py  Docling – layout + OCR → Markdown
+  extraction.py  Docling – layout + OCR → Markdown, pozice slov, náhledy stránek
+  layout.py      rozpoznané hodnoty na stránce a box, ze kterého je vyplněné každé pole
   llm.py         Ollama / OpenAI provider
   validation.py  business kontroly
   storage.py     lokální úložiště dokumentů

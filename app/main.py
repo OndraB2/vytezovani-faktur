@@ -8,9 +8,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
-from . import storage, tracing
+from . import layout, storage, tracing
 from .config import BASE_DIR, settings
-from .extraction import extract_markdown
+from .extraction import extract_document
 from .llm import ExtractionError, extract_invoice
 from .schema import ExportEnvelope, Invoice
 from .validation import Issue, validate_invoice
@@ -77,17 +77,32 @@ def _pydantic_issues(e: ValidationError) -> list[dict]:
     ]
 
 
+def _layout_payload(doc_id: str, invoice: Invoice | None) -> dict | None:
+    """Recognized values with their boxes; optional, so a failure must not break opening the document."""
+    try:
+        lay = storage.load_layout(doc_id)
+        return layout.payload(lay, invoice) if lay else None
+    except Exception:  # noqa: BLE001
+        log.exception("doc %s: layout payload failed", doc_id)
+        return None
+
+
 def process_document(doc_id: str, provider: str) -> None:
     meta = storage.load_meta(doc_id)
     meta.status, meta.error = "processing", None
     storage.save_meta(meta)
     try:
         md = storage.load_markdown(doc_id)
-        if md is None:
+        # Documents processed before word positions were kept get them on re-extraction.
+        if md is None or not storage.has_layout(doc_id):
             log.info("doc %s: running layout/OCR extraction", doc_id)
-            md, ocr = extract_markdown(storage.original_path(meta))
+            ex = extract_document(storage.original_path(meta))
+            md = ex.markdown
+            storage.save_page_images(doc_id, ex.page_images)
             storage.save_markdown(doc_id, md)
-            storage.save_ocr_quality(doc_id, ocr)
+            storage.save_ocr_quality(doc_id, ex.ocr)
+            if ex.layout is not None:
+                storage.save_layout(doc_id, ex.layout)
         log.info("doc %s: semantic parsing via %s", doc_id, provider)
         invoice, info, confidence, run_id = extract_invoice(md, provider, doc_id, storage.load_ocr_quality(doc_id))
         storage.save_confidence(doc_id, confidence)
@@ -178,6 +193,8 @@ def get_document(doc_id: str):
         # Confidence describes the model output; the UI compares against it to drop badges on edited fields.
         "confidence": (c.model_dump() if (c := storage.load_confidence(doc_id)) else None),
         "llm_output": (o.model_dump(mode="json") if (o := storage.load_llm_output(doc_id)) else None),
+        # Recognized values with their boxes and the box each field was read from.
+        "layout": _layout_payload(doc_id, draft),
         "approved_at": approved.approved_at.isoformat() if approved else None,
     }
 
@@ -253,6 +270,19 @@ def get_file(doc_id: str):
         content_disposition_type="inline",
         filename=f"original.{meta.ext}",
     )
+
+
+@app.get("/api/documents/{doc_id}/pages/{page_no}")
+def get_page(doc_id: str, page_no: int):
+    """Page preview matching the layout boxes: rendered pages for PDFs, the original for images."""
+    meta = _get_meta(doc_id)
+    if meta.ext == "pdf":
+        path, media_type = storage.page_image_path(doc_id, page_no), "image/webp"
+    else:
+        path, media_type = storage.original_path(meta), MEDIA_TYPES[meta.ext]
+    if (meta.ext != "pdf" and page_no != 1) or not path.is_file():
+        raise HTTPException(404, "Stránka nenalezena")
+    return FileResponse(path, media_type=media_type)
 
 
 @app.get("/api/documents/{doc_id}/export")

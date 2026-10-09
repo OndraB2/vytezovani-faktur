@@ -88,6 +88,43 @@ fieldset:disabled .icon-btn { visibility: hidden; }
 .img-wrap img { max-width: 100%; display: block; margin: 0 auto; cursor: zoom-in; background: #fff; }
 .img-wrap.zoomed img { max-width: none; cursor: zoom-out; }
 
+/* Document viewer: page images with the recognized values as boxes */
+.viewer { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.viewer-bar {
+  display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.viewer-hint { flex: 1; min-width: 0; font-size: 12px; }
+.pages { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+.page {
+  position: relative; width: calc(var(--zoom, 1) * 100%); margin: 0 auto 12px;
+  background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+.page img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; }
+.box {
+  position: absolute; border-radius: 2px; cursor: pointer;
+  outline: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); outline-offset: 1px;
+}
+.box:hover { outline: 2px solid var(--accent); }
+.box.mapped { background: color-mix(in srgb, var(--accent) 16%, transparent); outline-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.box.k-text { display: none; } /* phrases are offered only for item names */
+.box.k-text.mapped { display: block; }
+/* A field is selected: only the values that fit it, as dashed targets */
+.pages[data-pick] .box { display: none; outline-style: dashed; outline-color: color-mix(in srgb, var(--accent) 65%, transparent); }
+.pages[data-pick] .box:hover { outline: 2px solid var(--accent); }
+.pages[data-pick="date"] .box.k-date,
+.pages[data-pick="amount"] .box.k-amount,
+.pages[data-pick="code"] .box.k-code,
+.pages[data-pick="ico"] .box.k-ico,
+.pages[data-pick="currency"] .box.k-currency,
+.pages[data-pick="text"] .box.k-text { display: block; }
+.pages .box.selected {
+  display: block; outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.link-layer { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; overflow: visible; }
+#link-path { fill: none; stroke: var(--accent); stroke-width: 2; }
+#link-head path { fill: var(--accent); }
+
 .panel { overflow: auto; padding: 16px 20px 24px; background: var(--surface); min-height: 0; }
 .panel-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .doc-name { font-weight: 600; word-break: break-all; }

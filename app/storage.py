@@ -1,4 +1,4 @@
-"""Local filesystem storage: data/<uuid>/{original.*, meta.json, extracted.md, draft.json, approved.json}."""
+"""Local filesystem storage: data/<uuid>/{original.*, meta.json, extracted.md, layout.json, page-N.webp, draft.json, approved.json}."""
 
 import shutil
 import uuid
@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from .config import settings
 from .confidence import ConfidenceReport, OcrQuality
+from .layout import Layout
 from .schema import ExtractionInfo, ExportEnvelope, Invoice
 
 Status = Literal["uploaded", "processing", "parsed", "approved", "failed"]
@@ -77,6 +78,29 @@ def save_markdown(doc_id: str, md: str) -> None:
 def load_markdown(doc_id: str) -> str | None:
     p = _dir(doc_id) / "extracted.md"
     return p.read_text("utf-8") if p.is_file() else None
+
+
+def has_layout(doc_id: str) -> bool:
+    return (_dir(doc_id) / "layout.json").is_file()
+
+
+def save_layout(doc_id: str, layout: Layout) -> None:
+    """Written last by the extraction, so its presence means the layout run completed."""
+    _write_json(_dir(doc_id) / "layout.json", layout.model_dump_json())
+
+
+def load_layout(doc_id: str) -> Layout | None:
+    p = _dir(doc_id) / "layout.json"
+    return Layout.model_validate_json(p.read_text("utf-8")) if p.is_file() else None
+
+
+def save_page_images(doc_id: str, images: dict) -> None:
+    for page_no, im in images.items():
+        im.save(page_image_path(doc_id, page_no), "WEBP", quality=85)
+
+
+def page_image_path(doc_id: str, page_no: int) -> Path:
+    return _dir(doc_id) / f"page-{page_no}.webp"
 
 
 def save_ocr_quality(doc_id: str, q: OcrQuality | None) -> None:
