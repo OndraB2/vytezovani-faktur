@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     groq_base_url: str = "https://api.groq.com/openai/v1"
 
     ocr_languages: list[str] = ["cs", "en"]
+    # EasyOCR drops text below this confidence (Docling's default is 0.5). On GPU, short tokens such as
+    # "17. 3" in a date can score ~0.4 and vanish; the LLM, validation and the reviewer catch misreads.
+    ocr_confidence_threshold: float = 0.3
     # Small GPUs are better left to the LLM; set "auto" or "cuda" if VRAM allows.
     docling_device: str = "cpu"
 

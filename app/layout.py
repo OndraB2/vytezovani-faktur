@@ -25,6 +25,7 @@ from .validation import ISO_CURRENCIES
 Box = tuple[float, float, float, float]  # l, t, r, b in page points, top-left origin
 
 PHRASE_GAP = 1.0  # a horizontal gap wider than this many line heights splits phrases (table columns)
+HEIGHT_TOL = 4.0  # points a wrapped name line may start left of the line it continues
 
 
 class Word(BaseModel):
@@ -378,13 +379,56 @@ def _matches(f: str, v, c: Candidate) -> bool:
     return _fmt(v) in c.amounts
 
 
-def _name_matches(name: str, text: str) -> bool:
-    a, b = _compact(name), _compact(text)
-    return len(a) >= 3 and len(b) >= 3 and (a in b or (len(b) >= 6 and b in a))  # b in a: wrapped names
+def _name_span(whole: str, line: Line) -> tuple[int, int, int] | None:
+    """The longest run of the line's words that reads as part of the compacted item name:
+    (first word, last word, matched length). Skips row numbers and codes in front of the name."""
+    words = [_compact(w.t) for w in line.words]
+    best = None
+    for i in range(len(words)):
+        run = ""
+        for j in range(i, len(words)):
+            run += words[j]
+            if run not in whole:
+                break
+            if best is None or len(run) > best[2]:
+                best = (i, j, len(run))
+    return best if best and best[2] >= min(6, len(whole)) and len(whole) >= 3 else None
 
 
-def _name_phrase(name: str, cs: Iterable[Candidate]) -> Candidate | None:
-    return next((c for c in cs if c.phrase and _name_matches(name, c.text)), None)
+def _name_block(
+    name: str, layout: Layout, rows: dict[int, list[int]], li: int, span: tuple[int, int, int],
+    cands: list[Candidate], claimed: set[int], priced: set[int],
+) -> Candidate:
+    """The name's box: the matched words plus the lines it wraps to (rows right above or below,
+    starting within its column, wholly part of the name, with no amounts beside them: that is
+    the next item, possibly with the same name). Claims those rows."""
+    whole, main = _compact(name), layout.lines[li]
+    left, right = main.words[0].b[0], main.words[-1].b[2]
+    parts = [(main.row, li, span[0], span[1])]
+    for step in (-1, 1):
+        r = main.row + step
+        while r not in claimed:
+            nxt = [k for k in rows.get(r, ()) if (line := layout.lines[k]).page == main.page
+                   and left - HEIGHT_TOL <= line.words[0].b[0] < right
+                   and len(t := _compact(_line_text(line)[0])) >= 2 and t in whole
+                   and not any(o != k and o in priced for o in rows[r])]
+            if not nxt:
+                break
+            parts.append((r, nxt[0], 0, len(layout.lines[nxt[0]].words) - 1))
+            claimed.add(r)
+            r += step
+    if len(parts) == 1 and span[:2] == (0, len(main.words) - 1):
+        return next(c for c in cands if c.phrase and c.line == li)  # the whole phrase already is one
+    parts.sort()
+    words = [layout.lines[k].words[a:b + 1] for _, k, a, b in parts]
+    text, starts = _line_text(main)
+    c = Candidate(
+        id=len(cands), page=main.page, row=main.row, line=li, start=starts[span[0]],
+        end=starts[span[1]] + len(main.words[span[1]].t), box=_union([w.b for ws in words for w in ws]),
+        text=" ".join(w.t for ws in words for w in ws), phrase=True,
+    )
+    cands.append(c)
+    return c
 
 
 def _pick(f: str, matches: list[Candidate], used: set[int], labels: dict[tuple[int, str], str]) -> Candidate:
@@ -398,20 +442,33 @@ def _pick(f: str, matches: list[Candidate], used: set[int], labels: dict[tuple[i
     return min(matches, key=key)
 
 
-def _locate_items(invoice: Invoice, cands: list[Candidate], used: set[int], out: dict[str, int]) -> None:
+def _locate_items(
+    invoice: Invoice, layout: Layout, cands: list[Candidate], used: set[int], out: dict[str, int],
+) -> None:
     """Items go first: each claims the row that best matches its name and amounts, then the
     row's boxes column by column (the same amount often repeats within the table)."""
     rows: dict[int, list[Candidate]] = defaultdict(list)
     for c in cands:
         rows[c.row].append(c)
+    row_lines: dict[int, list[int]] = defaultdict(list)
+    for li, line in enumerate(layout.lines):
+        row_lines[line.row].append(li)
+
+    def name_in(name: str, rs: Iterable[int], page: int | None = None) -> tuple[int, tuple] | None:
+        hits = [(li, h) for r in rs for li in row_lines.get(r, ())
+                if (page is None or layout.lines[li].page == page) and (h := _name_span(name, layout.lines[li]))]
+        return max(hits, key=lambda x: x[1][2], default=None)
+
+    priced = {c.line for c in cands if c.amounts}
     claimed, prev = set(), -1
     for i, item in enumerate(invoice.line_items):
         amounts = [(k, _fmt(v)) for k in _ITEM_AMOUNTS if (v := getattr(item, k)) is not None]
+        whole = _compact(item.name)
         best = None
         for r, cs in rows.items():
             if r in claimed:
                 continue
-            name = _name_phrase(item.name, cs)
+            name = name_in(whole, [r])
             hits = sum(any(v in c.amounts and c.id not in used for c in cs) for _, v in amounts)
             score = 3 * (name is not None) + hits
             if score >= 2 and (best is None or (-score, r <= prev, r) < best[0]):
@@ -422,26 +479,26 @@ def _locate_items(invoice: Invoice, cands: list[Candidate], used: set[int], out:
         claimed.add(r)
         prev = r
         for k, v in amounts:
-            cs = [c for c in rows[r] if v in c.amounts and c.id not in used and not (name and c.line == name.line)]
+            cs = [c for c in rows[r] if v in c.amounts and c.id not in used and not (name and c.line == name[0])]
             if cs:
                 side = -1 if k == "total" else 1
                 c = min(cs, key=lambda c: (k == "vat_rate" and not c.percent, side * c.box[0]))
                 used.add(c.id)
                 out[f"line_items.{i}.{k}"] = c.id
-        if name is None:  # wrapped or offset names: look a row or two around
+        if name is None:  # offset names: look a row or two around
             page = rows[r][0].page
-            near = [c for d in (1, -1, 2, -2) for c in rows.get(r + d, ()) if c.page == page]
-            name = _name_phrase(item.name, near)
+            name = next((h for d in (1, -1, 2, -2) if (h := name_in(whole, [r + d], page))), None)
         if name:
-            out[f"line_items.{i}.name"] = name.id
+            out[f"line_items.{i}.name"] = _name_block(item.name, layout, row_lines, *name, cands, claimed, priced).id
 
 
 def locate_fields(invoice: Invoice, layout: Layout, cands: list[Candidate]) -> dict[str, int]:
-    """Field path -> id of the candidate box its value was most likely read from."""
+    """Field path -> id of the candidate box its value was most likely read from.
+    Wrapped item names get a new candidate spanning their lines, appended to `cands`."""
     labels = _labels(cands, layout)
     used: set[int] = set()  # a preference, not a ban: subtotal and total may share one box
     out: dict[str, int] = {}
-    _locate_items(invoice, cands, used, out)
+    _locate_items(invoice, layout, cands, used, out)
     values = [c for c in cands if not c.phrase]
     for f in _SPEC:  # form order
         v = getattr(invoice, f)
@@ -481,8 +538,9 @@ def payload(layout: Layout, invoice: Invoice | None) -> dict:
             out["percent"] = True
         return out
 
+    sources = locate_fields(invoice, layout, cands) if invoice else {}  # may add name boxes
     return {
         "pages": [p.model_dump() for p in layout.pages],
         "candidates": [public(c) for c in cands],
-        "sources": locate_fields(invoice, layout, cands) if invoice else {},
+        "sources": sources,
     }

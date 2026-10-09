@@ -191,3 +191,38 @@ def test_unlabelled_dates_issue_first_due_last():
 
 def test_value_missing_from_document_has_no_source():
     assert "total_amount" not in located(SAMPLE, Invoice.model_validate({"total_amount": "99999"}))
+
+
+def test_wrapped_item_name_spans_its_lines():
+    """Row number and code in front of the name, the rest of the name on the next line."""
+    rows = [
+        (318, [("ř. Číslo Popis dodávky", 36), ("Množství", 261), ("Cena", 335), ("Celkem", 528)]),
+        (336, [("1 89641 cidlina obtahovačka Premium 65", 36), ("1,000", 261), ("85,95", 335), ("104,00", 528)]),
+        (345, [("x 150 x 0,7 mm", 74)]),
+        (355, [("2 48630 Hoblovací nůž", 36), ("1,000", 261), ("404,13", 330), ("489,00", 528)]),
+    ]
+    inv = Invoice.model_validate({"line_items": [
+        {"name": "cidlina obtahovačka Premium 65 x 150 x 0,7 mm", "quantity": "1", "total": "104"},
+        {"name": "Hoblovací nůž", "quantity": "1", "total": "489"},
+    ]})
+    src = located(rows, inv)
+    assert src["line_items.0.name"] == (336, 74, "cidlina obtahovačka Premium 65 x 150 x 0,7 mm")
+    assert src["line_items.1.name"] == (355, 36 + 8 * CHAR, "Hoblovací nůž")
+    lay = build_layout(page(rows))
+    out = payload(lay, inv)
+    c = out["candidates"][out["sources"]["line_items.0.name"]]
+    assert c["values"] == {"text": "cidlina obtahovačka Premium 65 x 150 x 0,7 mm"}
+    assert c["bbox"][3] == round(355 / 842, 5)  # down to the bottom of the wrapped line
+
+
+def test_identical_item_rows_stay_separate():
+    rows = [
+        (318, [("Položka", 57), ("Počet", 315), ("Cena/ks", 380), ("Celkem", 487)]),
+        (336, [("Licence software (roční)", 57), ("1", 336), ("3 950,00", 383), ("3 950,00", 487)]),
+        (354, [("Licence software (roční)", 57), ("1", 336), ("3 950,00", 383), ("3 950,00", 487)]),
+    ]
+    item = {"name": "Licence software (roční)", "quantity": "1", "unit_price": "3950", "total": "3950"}
+    src = located(rows, Invoice.model_validate({"line_items": [item, item]}))
+    assert src["line_items.0.name"] == (336, 57, "Licence software (roční)")
+    assert src["line_items.1.name"] == (354, 57, "Licence software (roční)")
+    assert src["line_items.1.total"][:2] == (354, 487)

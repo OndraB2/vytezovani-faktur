@@ -34,23 +34,23 @@ def _converter():
         PdfFormatOption,
     )
 
-    def opts(**extra):
-        return PdfPipelineOptions(
-            do_ocr=True,
-            do_table_structure=True,
-            ocr_options=EasyOcrOptions(lang=settings.ocr_languages),
-            accelerator_options=AcceleratorOptions(device=settings.docling_device),
-            generate_parsed_pages=True,  # keep the text cells with their boxes
-            **extra,
-        )
-
+    # One options object for both formats: Docling then builds a single pipeline. Separate options
+    # would load the layout, table and OCR models twice, which overflows a 4 GB GPU.
+    opts = PdfPipelineOptions(
+        do_ocr=True,
+        do_table_structure=True,
+        ocr_options=EasyOcrOptions(
+            lang=settings.ocr_languages, confidence_threshold=settings.ocr_confidence_threshold
+        ),
+        accelerator_options=AcceleratorOptions(device=settings.docling_device),
+        generate_parsed_pages=True,  # keep the text cells with their boxes
+        generate_page_images=True,
+        images_scale=PAGE_IMAGE_SCALE,
+    )
     return DocumentConverter(
         format_options={
-            InputFormat.PDF: PdfFormatOption(
-                pipeline_options=opts(generate_page_images=True, images_scale=PAGE_IMAGE_SCALE)
-            ),
-            # Uploaded images are previewed as they are; rendering them again would only upscale them.
-            InputFormat.IMAGE: ImageFormatOption(pipeline_options=opts()),
+            InputFormat.PDF: PdfFormatOption(pipeline_options=opts),
+            InputFormat.IMAGE: ImageFormatOption(pipeline_options=opts),
         }
     )
 
@@ -99,7 +99,7 @@ def _page_tokens(page) -> list[tuple[str, Box]]:
 
 
 def _page_image(page):
-    im = page.image  # rendered only when generate_page_images is on (PDFs)
+    im = page.image
     if im is None:
         return None
     im = im.convert("RGB")
@@ -117,7 +117,9 @@ def extract_document(path: Path) -> Extracted:
         # Keyed by page_no: Docling leaves failed pages out of result.pages.
         pages = [p for p in result.pages if p.size is not None and p.parsed_page is not None]
         ex.layout = build_layout((p.page_no, p.size.width, p.size.height, _page_tokens(p)) for p in pages)
-        ex.page_images = {p.page_no: im for p in pages if (im := _page_image(p)) is not None}
+        # Uploaded images are previewed as they are; Docling's rendering would only upscale them.
+        if path.suffix.lower() == ".pdf":
+            ex.page_images = {p.page_no: im for p in pages if (im := _page_image(p)) is not None}
     except Exception:  # noqa: BLE001 — highlighting is optional; the extraction must not fail on it
         log.exception("layout extraction failed")
         ex.layout, ex.page_images = None, {}
