@@ -4,7 +4,7 @@ draft.json, llm_output.json, confidence.json, registry.json, approved.json}."""
 import shutil
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -14,13 +14,32 @@ from .config import settings
 from .confidence import ConfidenceReport, OcrQuality
 from .layout import Layout
 from .registry import RegistryReport
-from .schema import ExtractionInfo, ExportEnvelope, Invoice
+from .schema import Amount, ExtractionInfo, ExportEnvelope, Invoice
 
 Status = Literal["uploaded", "queued", "processing", "parsed", "approved", "failed"]
 BUSY = ("uploaded", "queued", "processing")
 
 # The processing worker and request threads both change meta.json; changes go through update_meta.
 _meta_lock = threading.RLock()
+
+
+class DocSummary(BaseModel):
+    """What the document list shows, cached in meta.json so listing doesn't read every document."""
+
+    version: int = 0  # summaries of an older version are rebuilt
+    supplier_name: str | None = None
+    supplier_ico: str | None = None
+    invoice_number: str | None = None
+    issue_date: date | None = None
+    total_amount: Amount | None = None
+    currency: str | None = None
+    errors: int = 0
+    warnings: int = 0
+    confidence: float | None = None
+    uncertain: int = 0  # unedited values below the "high" confidence level
+    registry_flags: list[str] = []
+    duplicate_keys: list[str] = []
+    approved_at: datetime | None = None
 
 
 class DocumentMeta(BaseModel):
@@ -33,6 +52,7 @@ class DocumentMeta(BaseModel):
     langsmith_run_id: str | None = None
     pending_provider: str | None = None  # provider of the queued job, to re-queue it after a restart
     exports: dict[str, datetime] = {}  # format -> last successful download
+    summary: DocSummary | None = None
     created_at: datetime
 
 

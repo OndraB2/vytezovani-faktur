@@ -297,7 +297,7 @@ def _published(rep: RegistryReport) -> set | None:
     return {a.key() for p in payers for a in p.accounts if a.active(today)} - {None}
 
 
-def _unpublished_fields(rep: RegistryReport, inv: Invoice) -> list[str] | None:
+def unpublished_fields(rep: RegistryReport, inv: Invoice) -> list[str] | None:
     published = _published(rep)
     if published is None:
         return None
@@ -347,7 +347,7 @@ def issues(inv: Invoice, rep: RegistryReport | None) -> list[Issue]:
         elif p.status == "NENALEZEN" and inv.supplier_dic and p.dic == inv.supplier_dic[2:]:
             add("supplier_dic", "warning", "DIČ není v registru plátců DPH")
 
-    for f in _unpublished_fields(rep, inv) or ():
+    for f in unpublished_fields(rep, inv) or ():
         msg = "Účet není mezi účty zveřejněnými v registru plátců DPH"
         if inv.currency in (None, "CZK") and inv.total_amount is not None and inv.total_amount > LIABILITY_LIMIT_CZK:
             msg += " — při této částce hrozí ručení za DPH"
@@ -360,7 +360,7 @@ def supplier_check(rep: RegistryReport | None, inv: Invoice) -> SupplierCheck | 
     if not is_current(rep, inv):
         return None
     vat_ok = rep.vat_status == "ok"
-    unpublished = _unpublished_fields(rep, inv)
+    unpublished = unpublished_fields(rep, inv)
     has_account = bool(inv.supplier_bank_account or inv.supplier_iban)
     return SupplierCheck(
         checked_at=rep.checked_at,

@@ -1,4 +1,5 @@
 import logging
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
@@ -8,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
-from . import layout, registry, storage, tracing
+from . import duplicates, layout, registry, storage, summary, tracing
 from .config import BASE_DIR, settings
 from .extraction import extract_document
 from .jobs import ProcessingQueue
@@ -101,14 +102,20 @@ def _pydantic_issues(e: ValidationError) -> list[dict]:
     ]
 
 
-def _issues(doc_id: str, inv: Invoice) -> list[dict]:
-    """Business checks plus the stored registry report; the optional parts must not break validation."""
-    issues = validate_invoice(inv)
+def _review(doc_id: str, inv: Invoice) -> dict:
+    """Issues for the reviewer: business checks, the stored registry report and possible duplicates.
+    The optional parts must not break validation."""
+    issues, dups = validate_invoice(inv), []
     try:
         issues += registry.issues(inv, storage.load_registry(doc_id))
     except Exception:  # noqa: BLE001
         log.exception("doc %s: registry issues failed", doc_id)
-    return [i.model_dump() for i in issues]
+    try:
+        dups = duplicates.find(doc_id, inv)
+        issues += duplicates.issues(dups)
+    except Exception:  # noqa: BLE001
+        log.exception("doc %s: duplicate check failed", doc_id)
+    return {"issues": [i.model_dump() for i in issues], "duplicates": [d.model_dump() for d in dups]}
 
 
 def _verify(doc_id: str, inv: Invoice, force: bool = False) -> registry.RegistryReport | None:
@@ -159,6 +166,8 @@ def process_document(doc_id: str, provider: str) -> None:
         log.exception("doc %s: processing failed", doc_id)
         result = {"status": "failed", "error": f"Zpracování selhalo: {type(e).__name__}: {e}"}
     meta = storage.update_meta(doc_id, pending_provider=None, **result)
+    if meta.status == "parsed":
+        summary.refresh(doc_id)
     log.info("doc %s: %s", doc_id, meta.status)
 
 
@@ -182,7 +191,17 @@ def get_config():
 @app.get("/api/documents")
 def list_documents():
     queue = processing_queue.snapshot()
-    return [{**m.model_dump(mode="json"), "queue_position": queue.get(m.id)} for m in storage.list_all()]
+    metas = [summary.ensure(m) for m in storage.list_all()]
+    keys = {m.id: m.summary.duplicate_keys if m.summary else [] for m in metas}
+    by_key = defaultdict(set)
+    for doc_id, ks in keys.items():
+        for k in ks:
+            by_key[k].add(doc_id)
+    return [{
+        **m.model_dump(mode="json"),
+        "queue_position": queue.get(m.id),
+        "duplicates": sorted({d for k in keys[m.id] for d in by_key[k]} - {m.id}),
+    } for m in metas]
 
 
 @app.post("/api/documents", status_code=201)
@@ -233,7 +252,7 @@ def get_document(doc_id: str):
         "meta": meta.model_dump(mode="json"),
         "queue_position": processing_queue.position(doc_id),
         "invoice": draft.model_dump(mode="json") if draft else None,
-        "issues": _issues(doc_id, draft) if draft else [],
+        **(_review(doc_id, draft) if draft else {"issues": [], "duplicates": []}),
         "registry": (r.model_dump(mode="json") if (r := storage.load_registry(doc_id)) else None),
         "markdown": storage.load_markdown(doc_id),
         # Confidence describes the model output; the UI compares against it to drop badges on edited fields.
@@ -252,8 +271,8 @@ def validate_draft(doc_id: str, data: dict[str, Any]):
     try:
         inv = Invoice.model_validate(data)
     except ValidationError as e:
-        return {"issues": _pydantic_issues(e)}
-    return {"issues": _issues(doc_id, inv)}
+        return {"issues": _pydantic_issues(e), "duplicates": []}
+    return _review(doc_id, inv)
 
 
 @app.post("/api/documents/{doc_id}/verify")
@@ -267,7 +286,7 @@ def verify_supplier(doc_id: str, data: dict[str, Any], force: bool = False):
     except ValidationError as e:
         return JSONResponse(status_code=422, content={"detail": _pydantic_issues(e)})
     rep = _verify(doc_id, inv, force)
-    return {"registry": rep.model_dump(mode="json") if rep else None, "issues": _issues(doc_id, inv)}
+    return {"registry": rep.model_dump(mode="json") if rep else None, **_review(doc_id, inv)}
 
 
 @app.put("/api/documents/{doc_id}/draft")
@@ -281,6 +300,7 @@ def save_draft(doc_id: str, data: dict[str, Any]):
     except ValidationError as e:
         return JSONResponse(status_code=422, content={"detail": _pydantic_issues(e)})
     storage.save_draft(doc_id, inv)
+    summary.refresh(doc_id)
     return {"ok": True}
 
 
@@ -306,11 +326,12 @@ def approve(doc_id: str, data: dict[str, Any], background: BackgroundTasks):
     storage.save_draft(doc_id, inv)
     storage.save_approved(env)
     meta = storage.update_meta(doc_id, status="approved")
+    summary.refresh(doc_id)
     log.info("doc %s: approved", doc_id)
     llm_output = storage.load_llm_output(doc_id)
     if meta.langsmith_run_id and llm_output:
         background.add_task(tracing.send_correction_feedback, meta.langsmith_run_id, llm_output, inv)
-    return {"ok": True, "warnings": _issues(doc_id, inv)}
+    return {"ok": True, "warnings": _review(doc_id, inv)["issues"]}
 
 
 @app.post("/api/documents/{doc_id}/reopen")
@@ -319,6 +340,7 @@ def reopen(doc_id: str):
     if meta.status != "approved":
         raise HTTPException(409, "Dokument není schválen")
     storage.update_meta(doc_id, status="parsed")
+    summary.refresh(doc_id)
     return {"ok": True}
 
 
