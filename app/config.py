@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     # Our own company: the buyer on received invoices (exports, and swapping parties the model mixed up).
     own_ico: str | None = None
 
+    # Supplier verification in ARES and the VAT register (MF ČR) — off unless enabled; sends only IČO/DIČ.
+    registry_enabled: bool = False
+    registry_timeout_s: float = 5.0
+    registry_cache_hours: float = 6.0
+    ares_url: str = "https://ares.gov.cz/ekonomicke-subjekty-v-be/rest"
+    vat_registry_url: str = "https://mojedane.gov.cz/dpr/axis2/services/rozhraniCRPDPH.rozhraniCRPDPHSOAP"
+
     # LangSmith observability — off unless both the flag and the key are set (see app/tracing.py).
     langsmith_tracing: bool = False
     langsmith_api_key: str | None = None

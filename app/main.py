@@ -8,13 +8,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
-from . import layout, storage, tracing
+from . import layout, registry, storage, tracing
 from .config import BASE_DIR, settings
 from .extraction import extract_document
 from .jobs import ProcessingQueue
 from .llm import ExtractionError, extract_invoice
 from .schema import ExportEnvelope, Invoice
-from .validation import Issue, validate_invoice
+from .validation import validate_invoice
 
 # Log only document IDs and states — never invoice content.
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -101,6 +101,23 @@ def _pydantic_issues(e: ValidationError) -> list[dict]:
     ]
 
 
+def _issues(doc_id: str, inv: Invoice) -> list[dict]:
+    """Business checks plus the stored registry report; the optional parts must not break validation."""
+    issues = validate_invoice(inv)
+    try:
+        issues += registry.issues(inv, storage.load_registry(doc_id))
+    except Exception:  # noqa: BLE001
+        log.exception("doc %s: registry issues failed", doc_id)
+    return [i.model_dump() for i in issues]
+
+
+def _verify(doc_id: str, inv: Invoice, force: bool = False) -> registry.RegistryReport | None:
+    """Look the supplier up and keep the report; network problems end up in the report, not here."""
+    rep = registry.verify(inv, force)
+    storage.save_registry(doc_id, rep)
+    return rep
+
+
 def _layout_payload(doc_id: str, invoice: Invoice | None) -> dict | None:
     """Recognized values with their boxes; optional, so a failure must not break opening the document."""
     try:
@@ -130,6 +147,11 @@ def process_document(doc_id: str, provider: str) -> None:
         storage.save_confidence(doc_id, confidence)
         storage.save_llm_output(doc_id, invoice)
         storage.save_draft(doc_id, invoice)
+        if settings.registry_enabled:
+            try:
+                _verify(doc_id, invoice)
+            except Exception:  # noqa: BLE001 — verification is optional; the extraction succeeded
+                log.exception("doc %s: registry check failed", doc_id)
         result = {"status": "parsed", "extraction": info, "langsmith_run_id": run_id}
     except ExtractionError as e:
         result = {"status": "failed", "error": str(e)}
@@ -152,6 +174,7 @@ def get_config():
         "groq_model": settings.groq_model,
         "langsmith_enabled": settings.langsmith_enabled,
         "langsmith_trace_local": settings.langsmith_trace_local,
+        "registry_enabled": settings.registry_enabled,
         "max_upload_mb": settings.max_upload_mb,
     }
 
@@ -210,7 +233,8 @@ def get_document(doc_id: str):
         "meta": meta.model_dump(mode="json"),
         "queue_position": processing_queue.position(doc_id),
         "invoice": draft.model_dump(mode="json") if draft else None,
-        "issues": [i.model_dump() for i in validate_invoice(draft)] if draft else [],
+        "issues": _issues(doc_id, draft) if draft else [],
+        "registry": (r.model_dump(mode="json") if (r := storage.load_registry(doc_id)) else None),
         "markdown": storage.load_markdown(doc_id),
         # Confidence describes the model output; the UI compares against it to drop badges on edited fields.
         "confidence": (c.model_dump() if (c := storage.load_confidence(doc_id)) else None),
@@ -229,7 +253,21 @@ def validate_draft(doc_id: str, data: dict[str, Any]):
         inv = Invoice.model_validate(data)
     except ValidationError as e:
         return {"issues": _pydantic_issues(e)}
-    return {"issues": [i.model_dump() for i in validate_invoice(inv)]}
+    return {"issues": _issues(doc_id, inv)}
+
+
+@app.post("/api/documents/{doc_id}/verify")
+def verify_supplier(doc_id: str, data: dict[str, Any], force: bool = False):
+    """Check the supplier of the reviewed values in ARES and the VAT register."""
+    _get_meta(doc_id)
+    if not settings.registry_enabled:
+        raise HTTPException(409, "Ověření v registrech je vypnuto (REGISTRY_ENABLED=false)")
+    try:
+        inv = Invoice.model_validate(data)
+    except ValidationError as e:
+        return JSONResponse(status_code=422, content={"detail": _pydantic_issues(e)})
+    rep = _verify(doc_id, inv, force)
+    return {"registry": rep.model_dump(mode="json") if rep else None, "issues": _issues(doc_id, inv)}
 
 
 @app.put("/api/documents/{doc_id}/draft")
@@ -254,11 +292,15 @@ def approve(doc_id: str, data: dict[str, Any], background: BackgroundTasks):
         inv = Invoice.model_validate(data)
     except ValidationError as e:
         return JSONResponse(status_code=422, content={"detail": _pydantic_issues(e)})
+    rep = storage.load_registry(doc_id)
+    if settings.registry_enabled and not registry.is_current(rep, inv):
+        rep = _verify(doc_id, inv)  # the reviewer changed IČO/DIČ; usually answered from the cache
     env = ExportEnvelope(
         document_id=doc_id,
         source_filename=meta.source_filename,
         approved_at=datetime.now(timezone.utc),
         extraction=meta.extraction,
+        supplier_check=registry.supplier_check(rep, inv),
         invoice=inv,
     )
     storage.save_draft(doc_id, inv)
@@ -268,8 +310,7 @@ def approve(doc_id: str, data: dict[str, Any], background: BackgroundTasks):
     llm_output = storage.load_llm_output(doc_id)
     if meta.langsmith_run_id and llm_output:
         background.add_task(tracing.send_correction_feedback, meta.langsmith_run_id, llm_output, inv)
-    issues: list[Issue] = validate_invoice(inv)
-    return {"ok": True, "warnings": [i.model_dump() for i in issues]}
+    return {"ok": True, "warnings": _issues(doc_id, inv)}
 
 
 @app.post("/api/documents/{doc_id}/reopen")

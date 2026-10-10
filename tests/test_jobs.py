@@ -3,10 +3,12 @@ import threading
 from app.jobs import ProcessingQueue
 
 
-def make_queue(gate: threading.Event | None = None):
+def make_queue(gate: threading.Event | None = None, started: threading.Event | None = None):
     ran, finished = [], threading.Event()
 
     def handler(doc_id, provider):
+        if started:
+            started.set()
         if gate:
             gate.wait(5)
         if doc_id == "boom":
@@ -29,15 +31,11 @@ def test_runs_jobs_in_order_and_survives_failures():
 
 
 def test_positions_and_cancel():
-    gate = threading.Event()
-    q, ran, _ = make_queue(gate)
+    gate, started = threading.Event(), threading.Event()
+    q, ran, _ = make_queue(gate, started)
     q.start()
     assert q.enqueue("a", "ollama") == 0
-    # Wait until "a" is picked up by the worker.
-    for _ in range(500):
-        if q.snapshot().get("a") == 0 and q.position("a") == 0:
-            break
-        threading.Event().wait(0.005)
+    assert started.wait(5)  # "a" is running
     assert q.enqueue("b", "ollama") == 1
     assert q.enqueue("c", "groq") == 2
     assert q.snapshot() == {"a": 0, "b": 1, "c": 2}

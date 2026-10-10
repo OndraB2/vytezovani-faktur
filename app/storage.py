@@ -1,4 +1,5 @@
-"""Local filesystem storage: data/<uuid>/{original.*, meta.json, extracted.md, layout.json, page-N.webp, draft.json, approved.json}."""
+"""Local filesystem storage: data/<uuid>/{original.*, meta.json, extracted.md, layout.json, page-N.webp,
+draft.json, llm_output.json, confidence.json, registry.json, approved.json}."""
 
 import shutil
 import threading
@@ -12,6 +13,7 @@ from pydantic import BaseModel
 from .config import settings
 from .confidence import ConfidenceReport, OcrQuality
 from .layout import Layout
+from .registry import RegistryReport
 from .schema import ExtractionInfo, ExportEnvelope, Invoice
 
 Status = Literal["uploaded", "queued", "processing", "parsed", "approved", "failed"]
@@ -155,6 +157,19 @@ def save_llm_output(doc_id: str, inv: Invoice) -> None:
 def load_llm_output(doc_id: str) -> Invoice | None:
     p = _dir(doc_id) / "llm_output.json"
     return Invoice.model_validate_json(p.read_text("utf-8")) if p.is_file() else None
+
+
+def save_registry(doc_id: str, report: RegistryReport | None) -> None:
+    p = _dir(doc_id) / "registry.json"
+    if report is None:
+        p.unlink(missing_ok=True)  # nothing to check any more: don't keep a report for other values
+    else:
+        _write_json(p, report.model_dump_json(indent=2))
+
+
+def load_registry(doc_id: str) -> RegistryReport | None:
+    p = _dir(doc_id) / "registry.json"
+    return RegistryReport.model_validate_json(p.read_text("utf-8")) if p.is_file() else None
 
 
 def save_approved(env: ExportEnvelope) -> None:
