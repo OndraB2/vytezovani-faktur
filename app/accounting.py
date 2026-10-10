@@ -135,8 +135,13 @@ class ExportError(Exception):
 
 # --- addresses -------------------------------------------------------------------------
 
-_ADDRESS_RE = re.compile(
-    r"^(?P<street>.*?\D)\s*(?P<num>\d+[A-Za-z]?(?:/\d+[A-Za-z]?)?)\s*,?\s*(?P<zip>\d{3}\s?\d{2})\s+(?P<city>[^,\d][^,]*?)\s*(?:,.*)?$"
+_ADDRESS_RES = (
+    # "Hopsinkova 28, 100 00 Praha 8"
+    re.compile(r"^(?P<street>.*?\D)\s*(?P<num>\d+[A-Za-z]?(?:/\d+[A-Za-z]?)?)\s*,?\s*(?P<zip>\d{3}\s?\d{2})\s+"
+               r"(?P<city>[^,\d][^,]*?)\s*(?:,.*)?$"),
+    # "Kal 22, Klatovy, CZ 33901": the postcode last, possibly after a country code
+    re.compile(r"^(?P<street>.*?\D)\s*(?P<num>\d+[A-Za-z]?(?:/\d+[A-Za-z]?)?)\s*,\s*(?P<city>[^,\d][^,]*?)\s*,\s*"
+               r"(?:[A-Z]{2}[\s-]?)?(?P<zip>\d{3}\s?\d{2})$"),
 )
 
 
@@ -153,7 +158,8 @@ def split_address(line: str | None) -> tuple[str | None, str | None, str | None,
     for words in _COUNTRY_WORDS.values():  # trailing country names are not part of the city
         for w in words:
             text = re.sub(rf"[,\s]*{re.escape(w)}\s*$", "", text, flags=re.IGNORECASE)
-    m = _ADDRESS_RE.match(text.strip())
+    text = re.sub(r"\s*\|\s*", ", ", text.strip())  # table cells of a letterhead
+    m = next((m for rx in _ADDRESS_RES if (m := rx.match(text))), None)
     if not m:
         return line.strip(), None, None, None
     return m["street"].strip(" ,"), m["num"], m["zip"].replace(" ", ""), m["city"].strip()

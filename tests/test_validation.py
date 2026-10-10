@@ -399,8 +399,10 @@ def test_from_llm_keeps_only_payment_values():
     inv = from_llm(llm_invoice(supplier_bank_account="Tatra banka a.s. 2917585968/1100", variable_symbol="Kč",
                                supplier_iban="SK47533713"))
     assert (inv.supplier_bank_account, inv.supplier_iban, inv.variable_symbol) == ("2917585968/1100", None, None)
-    inv = from_llm(llm_invoice(supplier_bank_account="Česká spořitelna, a.s."))
-    assert inv.supplier_bank_account is None
+    inv = from_llm(llm_invoice(supplier_bank_account="Česká spořitelna, a.s.", variable_symbol="INV-2026-10042",
+                               buyer_ico="123 456 789"))  # an invoice number, a French SIREN
+    assert (inv.supplier_bank_account, inv.variable_symbol, inv.buyer_ico) == (None, None, None)
+    assert from_llm(llm_invoice(variable_symbol="2025 0457")).variable_symbol == "20250457"
     inv = from_llm(llm_invoice(supplier_bank_account="CZ78 0800 0000 0056 1451 1111"))
     assert (inv.supplier_bank_account, inv.supplier_iban) == (None, "CZ7808000000005614511111")
     inv = from_llm(llm_invoice(supplier_bank_account="19 - 2000145399 / 0800", taxable_supply_date="21.4.2023",

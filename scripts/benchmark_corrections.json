@@ -1,5 +1,5 @@
 {
- "_comment": "Ground truth checked against the OCR text: fixes where the approved invoice was wrong, and the fields of schema 1.1 for invoices approved before they existed (supplier_address is free text and not scored). Applied in memory only; approved.json files are untouched.",
+ "_comment": "Ground truth checked against the OCR text: fixes where the approved invoice was wrong, and the fields of schema 1.1 for invoices approved before they existed (supplier_address is free text and not scored). Item fields use paths (line_items.2.unit_price, line_items.*.vat_rate). Applied in memory only; approved.json files are untouched.",
  "Invoice INV-2026-10042.pdf": {
   "supplier_bank_account": null,
   "supplier_iban": null,
@@ -15,7 +15,8 @@
     "base": "61650",
     "vat": "5240.25"
    }
-  ]
+  ],
+  "line_items.*.vat_rate": null
  },
  "fa-aurora.pdf": {
   "supplier_bank_account": "1234/2010",
@@ -133,7 +134,9 @@
   "supplier_name": "AUTO - Remont s.r.o.",
   "buyer_name": "Veronika Procházková",
   "vat_breakdown": [],
-  "due_date": "2023-05-06"
+  "due_date": "2023-05-06",
+  "line_items.2.unit_price": "678.78",
+  "line_items.3.unit_price": "2420"
  },
  "zakazkovy-list-2-vzor.pdf": {
   "supplier_bank_account": null,

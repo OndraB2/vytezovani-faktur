@@ -118,6 +118,7 @@ def test_non_payer_is_not_vat_applicable():
 
 def test_address_helpers():
     assert split_address("Hlavná ulica 456/56, 034 01 Ružomberok, Slovensko") == ("Hlavná ulica", "456/56", "03401", "Ružomberok")
+    assert split_address("Kal 22 | Klatovy | CZ 33901") == ("Kal", "22", "33901", "Klatovy")
     assert split_address("128 Innovation Drive, San Francisco, CA 94105")[1:] == (None, None, None)
     assert split_street("Vymyšlená 123/4") == ("Vymyšlená", "123/4")
     assert czech_rates(date(2023, 12, 31)) == (21, 15, 10, 0) and czech_rates(date(2024, 1, 1)) == (21, 12, 0)

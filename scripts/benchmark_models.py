@@ -51,8 +51,16 @@ def ground_truth() -> list[tuple[str, str, Invoice, set[str]]]:
     out = []
     for name, (_, doc_id, inv, seen) in sorted(latest.items()):
         fix = fixes.get(name, {})
-        inv = Invoice.model_validate(inv.model_dump() | Invoice.model_validate(fix).model_dump(include=set(fix)))
-        out.append((name, doc_id, inv, seen | set(fix)))
+        top = {k: v for k, v in fix.items() if "." not in k}
+        data = inv.model_dump(mode="json") | top
+        # "line_items.2.unit_price" or "line_items.*.vat_rate": one value inside the items
+        for path, value in fix.items():
+            if "." in path:
+                name_, index, key = path.split(".")
+                for i, row in enumerate(data[name_]):
+                    if index in ("*", str(i)):
+                        row[key] = value
+        out.append((name, doc_id, Invoice.model_validate(data), seen | set(top)))
     return out
 
 

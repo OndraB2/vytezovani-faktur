@@ -270,8 +270,8 @@ def _payment(account: str | None, iban: str | None, vs: str | None) -> tuple[str
     if account:
         m = _ACCOUNT_IN_TEXT_RE.search(account)
         account = m.group() if m else None
-    if vs and not re.search(r"\d", vs):
-        vs = None
+    vs = re.sub(r"\s+", "", vs or "")
+    vs = vs if re.fullmatch(r"\d{1,10}", vs) else None  # a Czech VS has digits only ("INV-2026-1" is the number)
     return account, compact_iban if _IBAN_LIKE_RE.fullmatch(compact_iban) else None, vs
 
 
@@ -288,7 +288,8 @@ def from_llm(raw: InvoiceLLM) -> Invoice:
         supplier_bank_account=account,
         supplier_iban=iban,
         buyer_name=raw.buyer_name,
-        buyer_ico=_digits(raw.buyer_ico),
+        # IČO has 8 digits; anything else is a foreign company ID or a misread DIČ.
+        buyer_ico=ico if (ico := _digits(raw.buyer_ico)) and len(ico) == 8 else None,
         buyer_dic=raw.buyer_dic,
         invoice_number=raw.invoice_number,
         variable_symbol=vs,
