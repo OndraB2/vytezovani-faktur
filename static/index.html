@@ -8,11 +8,11 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>Vytěžování faktur</h1>
+    <div class="topbar-title">
+      <button id="btn-sidebar" class="btn small sidebar-toggle" type="button" aria-controls="sidebar" aria-label="Seznam dokumentů">☰</button>
+      <h1>Vytěžování faktur</h1>
+    </div>
     <div class="topbar-controls">
-      <label class="inline">Dokument
-        <select id="doc-select"><option value="">— vyberte —</option></select>
-      </label>
       <label class="inline">Model
         <select id="provider-select">
           <option value="ollama">Lokální (Ollama)</option>
@@ -21,152 +21,274 @@
         </select>
       </label>
       <label class="btn primary">
-        Nahrát fakturu
-        <input id="file-input" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/png,image/jpeg" hidden>
+        Nahrát faktury
+        <input id="file-input" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/png,image/jpeg" hidden>
       </label>
+      <button id="btn-shortcuts" class="btn small" type="button" aria-label="Klávesové zkratky" title="Klávesové zkratky (?)">?</button>
     </div>
   </header>
 
-  <main id="empty-state" class="empty">
-    <div id="dropzone" class="dropzone">
-      <p><strong>Přetáhněte sem fakturu</strong> (PDF, JPG, PNG)</p>
-      <p class="muted">nebo použijte tlačítko „Nahrát fakturu“. Zpracování probíhá lokálně na tomto počítači.</p>
+  <div class="layout">
+    <aside id="sidebar" class="sidebar" aria-label="Dokumenty">
+      <div class="sidebar-head">
+        <div class="sidebar-title"><strong>Dokumenty</strong> <span id="queue-info" class="muted"></span></div>
+        <div id="doc-filters" class="filters">
+          <button type="button" data-filter="all">Vše <span class="count"></span></button>
+          <button type="button" data-filter="review">Ke kontrole <span class="count"></span></button>
+          <button type="button" data-filter="queue">Ve zpracování <span class="count"></span></button>
+          <button type="button" data-filter="approved">Schválené <span class="count"></span></button>
+          <button type="button" data-filter="unexported">Neexportované <span class="count"></span></button>
+          <button type="button" data-filter="failed">Chyby <span class="count"></span></button>
+        </div>
+        <input type="search" id="doc-search" placeholder="Dodavatel, číslo, soubor…" aria-label="Hledat v dokumentech">
+        <div class="sidebar-actions">
+          <button id="btn-next-review" class="btn small" type="button" title="Další dokument ke kontrole (N)">Další ke kontrole</button>
+          <label class="check"><input type="checkbox" id="opt-auto-next"> po schválení otevřít další</label>
+        </div>
+      </div>
+      <ul id="doc-list" class="doc-list" aria-label="Seznam dokumentů"></ul>
+      <div class="bulk-bar">
+        <label class="check"><input type="checkbox" id="check-all"> <span id="checked-count">Vybrat schválené</span></label>
+        <select id="bulk-format" aria-label="Formát hromadného exportu">
+          <option value="isdoc">ISDOC (zip)</option>
+          <option value="pohoda">Pohoda XML</option>
+          <option value="json">JSON (zip)</option>
+        </select>
+        <button id="btn-bulk-export" class="btn small" type="button" disabled>Exportovat</button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <main id="empty-state" class="empty">
+        <div id="dropzone" class="dropzone">
+          <p><strong>Přetáhněte sem faktury</strong> (PDF, JPG, PNG, i více najednou)</p>
+          <p class="muted">nebo použijte tlačítko „Nahrát faktury“. Zpracování probíhá lokálně na tomto počítači, soubory postupně ve frontě.</p>
+        </div>
+      </main>
+
+      <main id="workspace" class="workspace" hidden>
+        <section class="preview" aria-label="Náhled dokumentu">
+          <div id="viewer" class="viewer" hidden>
+            <div class="viewer-bar">
+              <button class="btn small" type="button" data-zoom="-1" aria-label="Zmenšit">−</button>
+              <button class="btn small" type="button" data-zoom="0">Na šířku</button>
+              <button class="btn small" type="button" data-zoom="1" aria-label="Zvětšit">+</button>
+              <span class="muted viewer-hint">Klikněte do pole a pak na hodnotu v dokumentu</span>
+              <a id="btn-original" class="btn small" target="_blank" rel="noopener">Originál ↗</a>
+            </div>
+            <div id="pages" class="pages"></div>
+          </div>
+          <iframe id="preview-pdf" title="Náhled faktury" hidden></iframe>
+          <div id="preview-img-wrap" class="img-wrap" hidden>
+            <img id="preview-img" alt="Náhled faktury">
+          </div>
+        </section>
+
+        <section class="panel" aria-label="Vytěžená data">
+          <div class="panel-head">
+            <div>
+              <div id="doc-name" class="doc-name"></div>
+              <div id="doc-status" class="status"></div>
+              <div id="confidence-summary" class="conf-summary" hidden></div>
+            </div>
+            <div class="actions">
+              <button id="btn-reextract" class="btn" type="button">Znovu vytěžit</button>
+              <button id="btn-delete" class="btn danger" type="button">Smazat</button>
+            </div>
+          </div>
+
+          <div id="processing" class="processing" hidden>
+            <div class="spinner"></div>
+            <p><span id="processing-text">Probíhá rozpoznání textu a vytěžování dat…</span><br><span class="muted">První běh stahuje OCR modely a může trvat několik minut.</span></p>
+          </div>
+
+          <div id="error-box" class="alert error" hidden></div>
+          <div id="duplicate-box" class="alert warning" hidden></div>
+
+          <form id="invoice-form" autocomplete="off" hidden>
+            <fieldset id="form-fields">
+              <h2>Dodavatel</h2>
+              <div class="grid">
+                <div class="field wide" data-field="supplier_name">
+                  <label for="f-supplier_name">Název dodavatele</label>
+                  <input id="f-supplier_name" name="supplier_name">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="supplier_ico">
+                  <label for="f-supplier_ico">IČO dodavatele</label>
+                  <input id="f-supplier_ico" name="supplier_ico" inputmode="numeric" maxlength="8">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="supplier_dic">
+                  <label for="f-supplier_dic">DIČ dodavatele</label>
+                  <input id="f-supplier_dic" name="supplier_dic">
+                  <small class="msg"></small>
+                </div>
+                <div class="field wide" data-field="supplier_address">
+                  <label for="f-supplier_address">Adresa dodavatele</label>
+                  <input id="f-supplier_address" name="supplier_address">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="supplier_bank_account">
+                  <label for="f-supplier_bank_account">Číslo účtu</label>
+                  <input id="f-supplier_bank_account" name="supplier_bank_account" placeholder="předčíslí-číslo/banka">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="supplier_iban">
+                  <label for="f-supplier_iban">IBAN</label>
+                  <input id="f-supplier_iban" name="supplier_iban">
+                  <small class="msg"></small>
+                </div>
+              </div>
+              <div id="registry" class="registry" hidden></div>
+
+              <h2>Odběratel</h2>
+              <div class="grid">
+                <div class="field wide" data-field="buyer_name">
+                  <label for="f-buyer_name">Název odběratele</label>
+                  <input id="f-buyer_name" name="buyer_name">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="buyer_ico">
+                  <label for="f-buyer_ico">IČO odběratele</label>
+                  <input id="f-buyer_ico" name="buyer_ico" inputmode="numeric" maxlength="8">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="buyer_dic">
+                  <label for="f-buyer_dic">DIČ odběratele</label>
+                  <input id="f-buyer_dic" name="buyer_dic">
+                  <small class="msg"></small>
+                </div>
+              </div>
+
+              <h2>Doklad</h2>
+              <div class="grid">
+                <div class="field" data-field="invoice_number">
+                  <label for="f-invoice_number">Číslo faktury</label>
+                  <input id="f-invoice_number" name="invoice_number">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="variable_symbol">
+                  <label for="f-variable_symbol">Variabilní symbol</label>
+                  <input id="f-variable_symbol" name="variable_symbol" inputmode="numeric" maxlength="10">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="issue_date">
+                  <label for="f-issue_date">Datum vystavení</label>
+                  <input id="f-issue_date" name="issue_date" type="date">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="taxable_supply_date">
+                  <label for="f-taxable_supply_date">DUZP</label>
+                  <input id="f-taxable_supply_date" name="taxable_supply_date" type="date" title="Datum uskutečnění zdanitelného plnění">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="due_date">
+                  <label for="f-due_date">Datum splatnosti</label>
+                  <input id="f-due_date" name="due_date" type="date">
+                  <small class="msg"></small>
+                </div>
+              </div>
+
+              <h2>Částky</h2>
+              <div class="grid">
+                <div class="field" data-field="subtotal">
+                  <label for="f-subtotal">Základ (bez DPH)</label>
+                  <input id="f-subtotal" name="subtotal" inputmode="decimal">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="vat_rate">
+                  <label for="f-vat_rate">Sazba DPH %</label>
+                  <input id="f-vat_rate" name="vat_rate" inputmode="decimal" placeholder="více sazeb / u položek">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="vat_amount">
+                  <label for="f-vat_amount">DPH celkem</label>
+                  <input id="f-vat_amount" name="vat_amount" inputmode="decimal">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="total_amount">
+                  <label for="f-total_amount">Celkem k úhradě</label>
+                  <input id="f-total_amount" name="total_amount" inputmode="decimal">
+                  <small class="msg"></small>
+                </div>
+                <div class="field" data-field="currency">
+                  <label for="f-currency">Měna</label>
+                  <input id="f-currency" name="currency" list="currencies" maxlength="3">
+                  <datalist id="currencies">
+                    <option value="CZK"><option value="EUR"><option value="USD"><option value="GBP"><option value="PLN">
+                  </datalist>
+                  <small class="msg"></small>
+                </div>
+              </div>
+
+              <h3 class="sub">Rekapitulace DPH</h3>
+              <div class="table-wrap">
+                <table class="items vat">
+                  <thead>
+                    <tr><th class="num">Sazba %</th><th class="num">Základ</th><th class="num">DPH</th><th></th></tr>
+                  </thead>
+                  <tbody id="vat-body" data-list="vat_breakdown"></tbody>
+                </table>
+              </div>
+              <button id="btn-add-vat" class="btn small" type="button">+ Přidat sazbu</button>
+              <small id="vat-msg" class="msg block list-msg"></small>
+
+              <h2>Položky</h2>
+              <div class="table-wrap">
+                <table class="items">
+                  <thead>
+                    <tr><th>Název</th><th class="num">Počet</th><th class="num">Cena/ks</th><th class="num">DPH %</th><th class="num">Celkem</th><th></th></tr>
+                  </thead>
+                  <tbody id="items-body" data-list="line_items"></tbody>
+                </table>
+              </div>
+              <button id="btn-add-item" class="btn small" type="button">+ Přidat položku</button>
+              <small id="items-msg" class="msg block list-msg"></small>
+            </fieldset>
+
+            <details class="raw">
+              <summary>Rozpoznaný text dokumentu</summary>
+              <pre id="raw-text"></pre>
+            </details>
+
+            <div class="form-footer">
+              <div id="issue-summary" class="muted"></div>
+              <div class="actions">
+                <button id="btn-save" class="btn" type="button" title="Ctrl+S">Uložit rozpracované</button>
+                <!-- type="button": a form with several fields and no submit button never submits on Enter -->
+                <button id="btn-approve" class="btn primary" type="button" title="Ctrl+Enter">Schválit</button>
+                <button id="btn-reopen" class="btn" type="button" hidden>Upravit znovu</button>
+                <div id="export-group" class="export-group" hidden>
+                  <button class="btn primary" type="button" data-export="isdoc">ISDOC</button>
+                  <button class="btn" type="button" data-export="pohoda">Pohoda XML</button>
+                  <button class="btn" type="button" data-export="json">JSON</button>
+                </div>
+              </div>
+              <div id="export-notes" class="export-notes" hidden></div>
+            </div>
+          </form>
+        </section>
+      </main>
     </div>
-  </main>
-
-  <main id="workspace" class="workspace" hidden>
-    <section class="preview" aria-label="Náhled dokumentu">
-      <div id="viewer" class="viewer" hidden>
-        <div class="viewer-bar">
-          <button class="btn small" type="button" data-zoom="-1" aria-label="Zmenšit">−</button>
-          <button class="btn small" type="button" data-zoom="0">Na šířku</button>
-          <button class="btn small" type="button" data-zoom="1" aria-label="Zvětšit">+</button>
-          <span class="muted viewer-hint">Klikněte do pole a pak na hodnotu v dokumentu</span>
-          <a id="btn-original" class="btn small" target="_blank" rel="noopener">Originál ↗</a>
-        </div>
-        <div id="pages" class="pages"></div>
-      </div>
-      <iframe id="preview-pdf" title="Náhled faktury" hidden></iframe>
-      <div id="preview-img-wrap" class="img-wrap" hidden>
-        <img id="preview-img" alt="Náhled faktury">
-      </div>
-    </section>
-
-    <section class="panel" aria-label="Vytěžená data">
-      <div class="panel-head">
-        <div>
-          <div id="doc-name" class="doc-name"></div>
-          <div id="doc-status" class="status"></div>
-          <div id="confidence-summary" class="conf-summary" hidden></div>
-        </div>
-        <div class="actions">
-          <button id="btn-reextract" class="btn" type="button">Znovu vytěžit</button>
-          <button id="btn-delete" class="btn danger" type="button">Smazat</button>
-        </div>
-      </div>
-
-      <div id="processing" class="processing" hidden>
-        <div class="spinner"></div>
-        <p><span id="processing-text">Probíhá rozpoznání textu a vytěžování dat…</span><br><span class="muted">První běh stahuje OCR modely a může trvat několik minut.</span></p>
-      </div>
-
-      <div id="error-box" class="alert error" hidden></div>
-
-      <form id="invoice-form" autocomplete="off" hidden>
-        <fieldset id="form-fields">
-          <h2>Dodavatel a doklad</h2>
-          <div class="grid">
-            <div class="field" data-field="supplier_ico">
-              <label for="f-supplier_ico">IČO dodavatele</label>
-              <input id="f-supplier_ico" name="supplier_ico" inputmode="numeric" maxlength="8">
-              <small class="msg"></small>
-            </div>
-            <div class="field" data-field="supplier_dic">
-              <label for="f-supplier_dic">DIČ dodavatele</label>
-              <input id="f-supplier_dic" name="supplier_dic">
-              <small class="msg"></small>
-            </div>
-            <div class="field" data-field="invoice_number">
-              <label for="f-invoice_number">Číslo faktury</label>
-              <input id="f-invoice_number" name="invoice_number">
-              <small class="msg"></small>
-            </div>
-            <div class="field" data-field="issue_date">
-              <label for="f-issue_date">Datum vystavení</label>
-              <input id="f-issue_date" name="issue_date" type="date">
-              <small class="msg"></small>
-            </div>
-            <div class="field" data-field="due_date">
-              <label for="f-due_date">Datum splatnosti</label>
-              <input id="f-due_date" name="due_date" type="date">
-              <small class="msg"></small>
-            </div>
-          </div>
-
-          <h2>Částky</h2>
-          <div class="grid">
-            <div class="field" data-field="subtotal">
-              <label for="f-subtotal">Základ (bez DPH)</label>
-              <input id="f-subtotal" name="subtotal" inputmode="decimal">
-              <small class="msg"></small>
-            </div>
-            <div class="field" data-field="vat_rate">
-              <label for="f-vat_rate">Sazba DPH %</label>
-              <input id="f-vat_rate" name="vat_rate" inputmode="decimal" placeholder="více sazeb / u položek">
-              <small class="msg"></small>
-            </div>
-            <div class="field" data-field="vat_amount">
-              <label for="f-vat_amount">DPH celkem</label>
-              <input id="f-vat_amount" name="vat_amount" inputmode="decimal">
-              <small class="msg"></small>
-            </div>
-            <div class="field" data-field="total_amount">
-              <label for="f-total_amount">Celkem k úhradě</label>
-              <input id="f-total_amount" name="total_amount" inputmode="decimal">
-              <small class="msg"></small>
-            </div>
-            <div class="field" data-field="currency">
-              <label for="f-currency">Měna</label>
-              <input id="f-currency" name="currency" list="currencies" maxlength="3">
-              <datalist id="currencies">
-                <option value="CZK"><option value="EUR"><option value="USD"><option value="GBP"><option value="PLN">
-              </datalist>
-              <small class="msg"></small>
-            </div>
-          </div>
-
-          <h2>Položky</h2>
-          <div class="table-wrap">
-            <table class="items">
-              <thead>
-                <tr><th>Název</th><th class="num">Počet</th><th class="num">Cena/ks</th><th class="num">DPH %</th><th class="num">Celkem</th><th></th></tr>
-              </thead>
-              <tbody id="items-body"></tbody>
-            </table>
-          </div>
-          <button id="btn-add-item" class="btn small" type="button">+ Přidat položku</button>
-          <small id="items-msg" class="msg block"></small>
-        </fieldset>
-
-        <details class="raw">
-          <summary>Rozpoznaný text dokumentu</summary>
-          <pre id="raw-text"></pre>
-        </details>
-
-        <div class="form-footer">
-          <div id="issue-summary" class="muted"></div>
-          <div class="actions">
-            <button id="btn-save" class="btn" type="button">Uložit rozpracované</button>
-            <button id="btn-approve" class="btn primary" type="submit">Schválit</button>
-            <button id="btn-reopen" class="btn" type="button" hidden>Upravit znovu</button>
-            <a id="btn-export" class="btn primary" hidden>Stáhnout JSON</a>
-          </div>
-        </div>
-      </form>
-    </section>
-  </main>
+  </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="shortcuts" class="dialog" aria-labelledby="shortcuts-title">
+    <h2 id="shortcuts-title">Klávesové zkratky</h2>
+    <table class="shortcuts">
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>schválit fakturu</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>uložit rozpracované</td></tr>
+      <tr><td><kbd>Alt</kbd>+<kbd>↓</kbd> / <kbd>Alt</kbd>+<kbd>↑</kbd></td><td>další / předchozí dokument (i v poli)</td></tr>
+      <tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>další / předchozí dokument</td></tr>
+      <tr><td><kbd>N</kbd></td><td>další dokument ke kontrole</td></tr>
+      <tr><td><kbd>/</kbd></td><td>hledat v dokumentech</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>zrušit výběr pole</td></tr>
+      <tr><td><kbd>?</kbd></td><td>tato nápověda</td></tr>
+    </table>
+    <form method="dialog"><button class="btn">Zavřít</button></form>
+  </dialog>
 
   <svg id="link-layer" class="link-layer" aria-hidden="true">
     <defs>
@@ -177,6 +299,17 @@
     <path id="link-path" marker-end="url(#link-head)" hidden></path>
   </svg>
 
+  <template id="doc-row">
+    <li class="doc-row">
+      <input type="checkbox" class="doc-check" aria-label="Vybrat k exportu">
+      <a class="doc-link">
+        <span class="doc-top"><span class="doc-supplier"></span><span class="doc-total"></span></span>
+        <span class="doc-sub"></span>
+        <span class="doc-badges"></span>
+      </a>
+    </li>
+  </template>
+
   <template id="item-row">
     <tr>
       <td><input data-k="name" aria-label="Název položky"></td>
@@ -185,6 +318,15 @@
       <td><input data-k="vat_rate" class="num" inputmode="decimal" aria-label="Sazba DPH v procentech"></td>
       <td><input data-k="total" class="num" inputmode="decimal" aria-label="Celkem"></td>
       <td><button type="button" class="icon-btn" data-remove aria-label="Odebrat položku">×</button></td>
+    </tr>
+  </template>
+
+  <template id="vat-row">
+    <tr>
+      <td><input data-k="rate" class="num" inputmode="decimal" aria-label="Sazba DPH v procentech"></td>
+      <td><input data-k="base" class="num" inputmode="decimal" aria-label="Základ daně"></td>
+      <td><input data-k="vat" class="num" inputmode="decimal" aria-label="DPH"></td>
+      <td><button type="button" class="icon-btn" data-remove aria-label="Odebrat sazbu">×</button></td>
     </tr>
   </template>
 

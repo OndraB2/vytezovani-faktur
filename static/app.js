@@ -2,19 +2,48 @@
 
 const $ = (sel) => document.querySelector(sel);
 const FIELDS = [
-  "supplier_ico", "supplier_dic", "invoice_number", "issue_date", "due_date",
-  "subtotal", "vat_rate", "vat_amount", "total_amount", "currency",
+  "supplier_name", "supplier_ico", "supplier_dic", "supplier_address", "supplier_bank_account", "supplier_iban",
+  "buyer_name", "buyer_ico", "buyer_dic", "invoice_number", "variable_symbol", "issue_date", "taxable_supply_date",
+  "due_date", "subtotal", "vat_rate", "vat_amount", "total_amount", "currency",
 ];
-const NUM_FIELDS = new Set(["subtotal", "vat_amount", "total_amount", "quantity", "unit_price", "vat_rate", "total"]);
+const NUM_FIELDS = new Set([
+  "subtotal", "vat_amount", "total_amount", "quantity", "unit_price", "vat_rate", "total", "rate", "base", "vat",
+]);
+// Tables of the form: list field -> its rows, row template, message line and label of one row.
+const LISTS = {
+  vat_breakdown: { body: "#vat-body", template: "#vat-row", msg: "#vat-msg", label: "Sazba" },
+  line_items: { body: "#items-body", template: "#item-row", msg: "#items-msg", label: "Položka" },
+};
 const STATUS_LABELS = {
   uploaded: "Nahráno", queued: "Ve frontě", processing: "Zpracovává se…", parsed: "Čeká na kontrolu",
   approved: "Schváleno", failed: "Chyba zpracování",
 };
 const isBusy = (status) => ["uploaded", "queued", "processing"].includes(status);
+const FILTERS = {
+  all: () => true,
+  review: (d) => d.status === "parsed",
+  queue: (d) => isBusy(d.status),
+  approved: (d) => d.status === "approved",
+  unexported: (d) => d.status === "approved" && !Object.keys(d.exports || {}).length,
+  failed: (d) => d.status === "failed",
+};
+const REGISTRY_FLAGS = {
+  unreliable_payer: ["Nespolehlivý plátce", "err"],
+  account_not_published: ["Nezveřejněný účet", "warn"],
+  ares_not_found: ["Není v ARES", "warn"],
+};
 
 const state = {
-  config: null, docId: null, doc: null, pollTimer: null, validateTimer: null,
+  config: null, docId: null, doc: null, pollTimer: null, validateTimer: null, verifyTimer: null,
   layout: null, previewKey: null, boxes: null, selected: null, zoom: 1,
+  docs: [], filter: "all", search: "", checked: new Set(), listTimer: null,
+  dirty: false, registry: null, verifying: false, reqSeq: 0,
+};
+
+// Per-viewer conveniences only; the app works without them.
+const prefs = {
+  get(k, fallback) { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } },
 };
 
 // --- API ---------------------------------------------------------------------
@@ -22,13 +51,14 @@ const state = {
 async function api(path, opts = {}) {
   const res = await fetch(path, opts);
   const body = res.status === 204 ? null : await res.json().catch(() => null);
-  if (!res.ok) {
-    const err = new Error(typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`);
-    err.status = res.status;
-    err.body = body;
-    throw err;
-  }
+  if (!res.ok) throw apiError(res, body);
   return body;
+}
+function apiError(res, body) {
+  const err = new Error(typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`);
+  err.status = res.status;
+  err.body = body;
+  return err;
 }
 const jsonOpts = (method, data) => ({
   method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
@@ -45,6 +75,17 @@ function toast(msg, isError = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), isError ? 6000 : 3000);
 }
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+const czDate = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("cs-CZ") : "");
+const czAmount = (v, currency) =>
+  v == null ? "" : `${Number(v).toLocaleString("cs-CZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency || ""}`.trim();
 
 const CLOUD_PROVIDERS = { openai: "OpenAI", groq: "Groq" };
 
@@ -67,31 +108,190 @@ function selectedProvider() {
 // --- Document list -----------------------------------------------------------
 
 async function refreshList() {
-  const docs = await api("/api/documents");
-  const sel = $("#doc-select");
-  sel.replaceChildren(new Option("— vyberte —", ""));
-  for (const d of docs) {
-    const opt = new Option(`${d.source_filename} · ${STATUS_LABELS[d.status] || d.status}`, d.id);
-    sel.add(opt);
+  clearTimeout(state.listTimer);
+  try {
+    state.docs = await api("/api/documents");
+  } catch {
+    return;
   }
-  sel.value = state.docId || "";
+  renderList();
+  // While something is queued, the list follows the queue.
+  if (state.docs.some((d) => isBusy(d.status))) state.listTimer = setTimeout(refreshList, 2000);
 }
+
+function matchesSearch(d) {
+  const q = state.search.trim().toLowerCase();
+  if (!q) return true;
+  const s = d.summary || {};
+  return [d.source_filename, s.supplier_name, s.invoice_number, s.supplier_ico].join(" ").toLowerCase().includes(q);
+}
+
+const visibleDocs = () => state.docs.filter((d) => FILTERS[state.filter](d) && matchesSearch(d));
+
+function renderList() {
+  const list = $("#doc-list");
+  const visible = visibleDocs();
+  const rows = new Map([...list.querySelectorAll(".doc-row")].map((li) => [li.dataset.id, li]));
+  list.querySelector(".doc-empty")?.remove();
+  // Keyed update: rows are reused, so polling doesn't reset checkboxes or scrolling.
+  for (const d of visible) {
+    let li = rows.get(d.id);
+    rows.delete(d.id);
+    if (!li) {
+      li = $("#doc-row").content.firstElementChild.cloneNode(true);
+      li.dataset.id = d.id;
+      li.querySelector(".doc-link").href = `#${d.id}`;
+    }
+    fillRow(li, d);
+    list.append(li);
+  }
+  for (const li of rows.values()) li.remove();
+  if (!visible.length) list.append(el("li", "doc-empty muted", state.docs.length ? "Nic neodpovídá filtru" : "Zatím žádné dokumenty"));
+
+  for (const btn of document.querySelectorAll("#doc-filters [data-filter]")) {
+    const n = state.docs.filter(FILTERS[btn.dataset.filter]).length;
+    btn.querySelector(".count").textContent = n ? n : "";
+    btn.classList.toggle("active", btn.dataset.filter === state.filter);
+  }
+  const queued = state.docs.filter((d) => d.status === "queued" || d.status === "uploaded").length;
+  const running = state.docs.filter((d) => d.status === "processing").length;
+  $("#queue-info").textContent = queued || running
+    ? [running && `zpracovává se ${running}`, queued && `ve frontě ${queued}`].filter(Boolean).join(" · ")
+    : "";
+  for (const id of state.checked) {
+    if (state.docs.find((d) => d.id === id)?.status !== "approved") state.checked.delete(id);
+  }
+  renderBulkBar();
+  markActive();
+}
+
+function fillRow(li, d) {
+  const s = d.summary || {};
+  li.querySelector(".doc-supplier").textContent = s.supplier_name || d.source_filename;
+  li.querySelector(".doc-total").textContent = czAmount(s.total_amount, s.currency);
+  li.querySelector(".doc-sub").textContent =
+    [s.invoice_number, czDate(s.issue_date), s.supplier_name ? d.source_filename : null].filter(Boolean).join(" · ");
+  const badges = li.querySelector(".doc-badges");
+  badges.replaceChildren();
+  const badge = (text, cls = "", title = "") => {
+    const b = el("span", `badge ${cls}`, text);
+    if (title) b.title = title;
+    badges.append(b);
+  };
+  if (d.status === "processing") badge("Zpracovává se…", "busy");
+  else if (isBusy(d.status)) badge(d.queue_position ? `Ve frontě #${d.queue_position}` : "Ve frontě", "busy");
+  else if (d.status === "failed") badge("Chyba", "err", d.error || "");
+  else if (d.status === "approved") badge("Schváleno", "ok");
+  else badge("Ke kontrole");
+  if (d.status === "parsed") {
+    if (s.errors) badge(`${s.errors} ${s.errors === 1 ? "chyba" : s.errors < 5 ? "chyby" : "chyb"}`, "err");
+    if (s.warnings) badge(`${s.warnings} upoz.`, "warn", "Upozornění k ověření");
+    if (s.confidence != null) badge(pct(s.confidence), `conf ${confLevel(s.confidence)}`, "Průměrná jistota AI");
+  }
+  for (const f of s.registry_flags || []) badge(...(REGISTRY_FLAGS[f] || [f, "warn"]));
+  if (d.duplicates?.length) badge("Duplicita", "warn", "Stejné číslo faktury od tohoto dodavatele má i jiný dokument");
+  const exported = Object.values(d.exports || {}).sort().pop();
+  if (exported) {
+    const changed = s.approved_at && new Date(s.approved_at) > new Date(exported);
+    badge(changed ? "Změněno po exportu" : "Exportováno", changed ? "warn" : "muted");
+  }
+  const check = li.querySelector(".doc-check");
+  check.disabled = d.status !== "approved";
+  check.checked = state.checked.has(d.id);
+}
+
+let scrolledTo = null;
+function markActive() {
+  for (const li of document.querySelectorAll("#doc-list .doc-row")) {
+    const active = li.dataset.id === state.docId;
+    li.classList.toggle("active", active);
+    if (active) li.setAttribute("aria-current", "true");
+    else li.removeAttribute("aria-current");
+  }
+  // Only when another document is opened: polling must not pull the list away from where the user scrolled.
+  const row = document.querySelector("#doc-list .doc-row.active");
+  if (row && scrolledTo !== state.docId) {
+    row.scrollIntoView({ block: "nearest" });
+    scrolledTo = state.docId;
+  }
+}
+
+function renderBulkBar() {
+  const approved = visibleDocs().filter((d) => d.status === "approved");
+  const n = state.checked.size;
+  $("#checked-count").textContent = n ? `Vybráno ${n}` : "Vybrat schválené";
+  $("#check-all").checked = !!approved.length && approved.every((d) => state.checked.has(d.id));
+  $("#check-all").disabled = !approved.length;
+  $("#btn-bulk-export").disabled = !n;
+}
+
+function neighbour(step) {
+  const docs = visibleDocs();
+  const i = docs.findIndex((d) => d.id === state.docId);
+  const next = i === -1 ? docs[step > 0 ? 0 : docs.length - 1] : docs[i + step];
+  return next?.id ?? null;
+}
+
+function nextToReview() {
+  // In list order after the current document, wrapping around; the filter is kept when it has some.
+  const pool = visibleDocs().some((d) => d.status === "parsed") ? visibleDocs() : state.docs;
+  const i = pool.findIndex((d) => d.id === state.docId);
+  const order = [...pool.slice(i + 1), ...pool.slice(0, Math.max(i, 0))];
+  return order.find((d) => d.status === "parsed" && d.id !== state.docId)?.id ?? null;
+}
+
+// --- Navigation ----------------------------------------------------------------
+
+// Unsaved edits are saved before leaving a document; invalid ones need a decision.
+async function leaveCurrent() {
+  if (!state.dirty) return true;
+  if (await saveDraft({ silent: true })) return true;
+  if (confirm("Neuložené změny nelze uložit (neplatné hodnoty). Zahodit je?")) {
+    state.dirty = false;
+    return true;
+  }
+  return false;
+}
+
+async function navigate(id) {
+  if (!id || id === state.docId) return;
+  if (!(await leaveCurrent())) return;
+  document.body.classList.remove("sidebar-open");
+  location.hash = id; // a history entry: back and forward work; hashchange opens it
+}
+
+window.addEventListener("hashchange", async () => {
+  const id = location.hash.slice(1) || null;
+  if (id === state.docId) return;
+  if (!(await leaveCurrent())) {
+    history.replaceState(null, "", state.docId ? `#${state.docId}` : location.pathname);
+    return;
+  }
+  openDoc(id);
+});
+
+window.addEventListener("beforeunload", (e) => {
+  if (state.dirty) e.preventDefault();
+});
 
 // --- Loading a document ------------------------------------------------------
 
 async function openDoc(id, { reloadPreview = true } = {}) {
   clearTimeout(state.pollTimer);
-  if (id !== state.docId) selectField(null);
+  if (id !== state.docId) {
+    selectField(null);
+    state.dirty = false;
+  }
   state.docId = id;
+  markActive();
   if (!id) {
     history.replaceState(null, "", location.pathname);
     $("#workspace").hidden = true;
     $("#empty-state").hidden = false;
-    Object.assign(state, { layout: null, previewKey: null, boxes: null });
+    Object.assign(state, { layout: null, previewKey: null, boxes: null, doc: null, registry: null });
     return;
   }
-  history.replaceState(null, "", `#${id}`);
-  $("#doc-select").value = id;
+  if (location.hash.slice(1) !== id) history.replaceState(null, "", `#${id}`);
   let doc;
   try {
     doc = await api(`/api/documents/${id}`);
@@ -99,8 +299,10 @@ async function openDoc(id, { reloadPreview = true } = {}) {
     toast(e.message, true);
     return openDoc(null);
   }
+  if (state.docId !== id) return; // another document was opened meanwhile
   state.doc = doc;
   state.layout = doc.layout;
+  state.registry = doc.registry;
   $("#empty-state").hidden = true;
   $("#workspace").hidden = false;
   renderPreview(doc, reloadPreview);
@@ -188,7 +390,7 @@ function renderDoc(doc) {
     ? `Ve frontě — ${doc.queue_position}. na řadě`
     : "Probíhá rozpoznání textu a vytěžování dat…";
   $("#btn-reextract").disabled = processing;
-  $("#btn-delete").disabled = processing;
+  $("#btn-delete").disabled = meta.status === "processing";
 
   const err = $("#error-box");
   err.hidden = !meta.error;
@@ -199,6 +401,7 @@ function renderDoc(doc) {
   if (form.hidden) {
     // Don't leave the previous document's / run's confidence on screen while processing.
     $("#confidence-summary").hidden = true;
+    $("#duplicate-box").hidden = true;
     selectField(null);
     return;
   }
@@ -207,6 +410,7 @@ function renderDoc(doc) {
   linkSources();
   $("#raw-text").textContent = doc.markdown || "";
   showIssues(doc.issues); // also refreshes confidence badges
+  showDuplicates(doc.duplicates);
 
   const approved = meta.status === "approved";
   $("#form-fields").disabled = approved;
@@ -214,48 +418,66 @@ function renderDoc(doc) {
   $("#btn-approve").hidden = approved;
   $("#btn-reopen").hidden = !approved;
   $("#btn-reextract").disabled = approved;
-  const exp = $("#btn-export");
-  exp.hidden = !approved;
-  exp.href = `/api/documents/${meta.id}/export`;
+  renderExports(doc);
+  renderRegistry();
+  if (!approved && registryStale()) scheduleVerify();
 
   if (state.selected && !state.selected.isConnected) state.selected = null; // item rows were rebuilt
   refreshBoxes();
+}
+
+function showDuplicates(dups) {
+  const box = $("#duplicate-box");
+  box.replaceChildren();
+  box.hidden = !dups?.length;
+  if (box.hidden) return;
+  box.append("Možná duplicita: stejné číslo faktury od tohoto dodavatele má i ");
+  dups.forEach((d, i) => {
+    if (i) box.append(", ");
+    const a = el("a", null, d.source_filename);
+    a.href = `#${d.id}`;
+    box.append(a, ` (${STATUS_LABELS[d.status] || d.status})`);
+  });
 }
 
 // --- Form <-> data -----------------------------------------------------------
 
 function fillForm(inv) {
   for (const f of FIELDS) $(`#f-${f}`).value = inv[f] ?? "";
-  const body = $("#items-body");
-  body.replaceChildren();
-  for (const item of inv.line_items) addItemRow(item);
+  for (const [list, cfg] of Object.entries(LISTS)) {
+    $(cfg.body).replaceChildren();
+    for (const row of inv[list] ?? []) addRow(list, row);
+  }
+  state.dirty = false;
 }
 
-function addItemRow(item = {}) {
-  const row = $("#item-row").content.firstElementChild.cloneNode(true);
-  for (const input of row.querySelectorAll("input")) input.value = item[input.dataset.k] ?? "";
-  $("#items-body").append(row);
+function addRow(list, values = {}) {
+  const row = $(LISTS[list].template).content.firstElementChild.cloneNode(true);
+  for (const input of row.querySelectorAll("input")) input.value = values[input.dataset.k] ?? "";
+  $(LISTS[list].body).append(row);
   return row;
 }
 
 function normalize(key, value) {
   value = value.trim();
   if (value === "") return null;
-  if (NUM_FIELDS.has(key)) return value.replace(/[\s ]/g, "").replace(",", ".");
+  if (NUM_FIELDS.has(key)) return value.replace(/[\s ]/g, "").replace(",", ".");
   return value;
 }
 
 function collectForm() {
   const data = {};
   for (const f of FIELDS) data[f] = normalize(f, $(`#f-${f}`).value);
-  data.line_items = [...$("#items-body").rows].map((row) => {
-    const item = {};
-    for (const input of row.querySelectorAll("input")) {
-      const k = input.dataset.k;
-      item[k] = k === "name" ? input.value.trim() : normalize(k, input.value);
-    }
-    return item;
-  });
+  for (const [list, cfg] of Object.entries(LISTS)) {
+    data[list] = [...$(cfg.body).rows].map((row) => {
+      const item = {};
+      for (const input of row.querySelectorAll("input")) {
+        const k = input.dataset.k;
+        item[k] = k === "name" ? input.value.trim() : normalize(k, input.value);
+      }
+      return item;
+    });
+  }
   return data;
 }
 
@@ -266,20 +488,21 @@ function showIssues(issues) {
     el.classList.remove("warning", "error");
     el.querySelector(".msg").textContent = "";
   });
-  document.querySelectorAll("#items-body td").forEach((td) => td.classList.remove("warning", "error"));
-  const itemMsgs = [];
+  document.querySelectorAll("tbody[data-list] td").forEach((td) => td.classList.remove("warning", "error"));
+  const listMsgs = Object.fromEntries(Object.keys(LISTS).map((l) => [l, []]));
 
   for (const iss of issues) {
     const parts = iss.field.split(".");
-    if (parts[0] === "line_items" && parts.length >= 2) {
-      const row = $("#items-body").rows[Number(parts[1])];
-      const input = row?.querySelector(`[data-k="${parts[2] || "name"}"]`);
+    const list = LISTS[parts[0]];
+    if (list) {
+      const row = parts.length >= 2 ? $(list.body).rows[Number(parts[1])] : null;
+      const input = row?.querySelector(`[data-k="${parts[2] || "name"}"]`) || row?.querySelector("input");
       if (input) {
         const td = input.closest("td");
         if (!td.classList.contains("error")) td.classList.add(iss.level);
         input.title = iss.message;
       }
-      itemMsgs.push(`Řádek ${Number(parts[1]) + 1}: ${iss.message}`);
+      listMsgs[parts[0]].push(row ? `${list.label} ${Number(parts[1]) + 1}: ${iss.message}` : iss.message);
       continue;
     }
     const el = document.querySelector(`.field[data-field="${parts[0]}"]`);
@@ -291,7 +514,7 @@ function showIssues(issues) {
     const msg = el.querySelector(".msg");
     msg.textContent = msg.textContent ? `${msg.textContent}; ${iss.message}` : iss.message;
   }
-  $("#items-msg").textContent = itemMsgs.join(" · ");
+  for (const [list, msgs] of Object.entries(listMsgs)) $(LISTS[list].msg).textContent = msgs.join(" · ");
   showConfidence();
 
   const errors = issues.filter((i) => i.level === "error").length;
@@ -358,22 +581,25 @@ function showConfidence() {
     }
   }
 
-  [...$("#items-body").rows].forEach((row, i) => {
-    for (const input of row.querySelectorAll("input")) {
-      const td = input.closest("td");
-      td.classList.remove("conf-medium", "conf-low");
-      const path = `line_items.${i}.${input.dataset.k}`;
-      const c = fields[path];
-      if (!c || !unchanged(path, current.line_items[i]?.[input.dataset.k])) {
-        if (!td.classList.contains("warning") && !td.classList.contains("error")) input.title = "";
-        continue;
+  for (const [list, cfg] of Object.entries(LISTS)) {
+    [...$(cfg.body).rows].forEach((row, i) => {
+      for (const input of row.querySelectorAll("input")) {
+        const td = input.closest("td");
+        td.classList.remove("conf-medium", "conf-low");
+        const path = `${list}.${i}.${input.dataset.k}`;
+        const c = fields[path];
+        const flagged = td.classList.contains("warning") || td.classList.contains("error");
+        if (!c || !unchanged(path, current[list][i]?.[input.dataset.k])) {
+          if (!flagged) input.title = "";
+          continue;
+        }
+        const lvl = confLevel(c.score);
+        if (lvl !== "high") td.classList.add(`conf-${lvl}`);
+        note(lvl);
+        if (!flagged) input.title = `${pct(c.score)} — ${confTooltip(c)}`;
       }
-      const lvl = confLevel(c.score);
-      if (lvl !== "high") td.classList.add(`conf-${lvl}`);
-      note(lvl);
-      if (!td.classList.contains("warning") && !td.classList.contains("error")) input.title = `${pct(c.score)} — ${confTooltip(c)}`;
-    }
-  });
+    });
+  }
 
   const box = $("#confidence-summary");
   box.hidden = !report;
@@ -401,11 +627,131 @@ function showConfidence() {
   }
 }
 
+// --- Supplier verification (ARES, VAT register) ----------------------------------
+
+const verifiable = (inv) =>
+  /^\d{8}$/.test(inv.supplier_ico || "") || /^CZ\d{8,10}$/.test((inv.supplier_dic || "").replace(/\s/g, "").toUpperCase());
+
+function registryStale() {
+  if (!state.config?.registry_enabled || !state.doc?.invoice) return false;
+  const inv = collectForm();
+  const norm = (v) => (v || "").replace(/\s/g, "").toUpperCase() || null;
+  const rep = state.registry;
+  return verifiable(inv) && (!rep || rep.ico !== norm(inv.supplier_ico) || rep.dic !== norm(inv.supplier_dic));
+}
+
+function scheduleVerify(force = false) {
+  if (!state.config?.registry_enabled || readOnly()) return;
+  clearTimeout(state.verifyTimer);
+  state.verifyTimer = setTimeout(() => verifyNow(force), force ? 0 : 800);
+}
+
+async function verifyNow(force = false) {
+  const docId = state.docId;
+  const inv = collectForm();
+  if (!docId || (!force && !verifiable(inv))) return;
+  const seq = ++state.reqSeq;
+  state.verifying = true;
+  renderRegistry();
+  try {
+    const r = await api(`/api/documents/${docId}/verify${force ? "?force=true" : ""}`, jsonOpts("POST", inv));
+    if (state.docId !== docId) return;
+    state.registry = r.registry;
+    // A newer validation may have been sent meanwhile: validate again instead of showing stale issues.
+    if (seq === state.reqSeq) {
+      showIssues(r.issues);
+      showDuplicates(r.duplicates);
+    } else {
+      scheduleValidate();
+    }
+  } catch (e) {
+    if (e.status !== 422) toast(e.message, true);
+  } finally {
+    state.verifying = false;
+    renderRegistry();
+  }
+}
+
+function renderRegistry() {
+  const box = $("#registry");
+  box.hidden = !state.config?.registry_enabled || !state.doc?.invoice;
+  if (box.hidden) return;
+  box.replaceChildren();
+  const rep = state.registry;
+  const line = (label, text, cls = "") => {
+    const p = el("div", `reg-line ${cls}`);
+    p.append(el("span", "reg-label", label), text instanceof Node ? text : document.createTextNode(text));
+    box.append(p);
+    return p;
+  };
+  const button = (text, onClick) => {
+    const b = el("button", "btn small", text);
+    b.type = "button";
+    b.addEventListener("click", onClick);
+    return b;
+  };
+  if (state.verifying) {
+    line("Registry", "Ověřuji dodavatele v ARES a registru plátců DPH…", "muted");
+    return;
+  }
+  if (!rep) {
+    const p = line("Registry", verifiable(collectForm()) ? "Dodavatel zatím nebyl ověřen " : "Ověřit lze české IČO nebo DIČ ", "muted");
+    if (!readOnly() && verifiable(collectForm())) p.append(button("Ověřit", () => verifyNow(true)));
+    return;
+  }
+  const a = rep.ares;
+  if (rep.ares_status === "ok" && a) {
+    const text = el("span", null, [a.name, a.address, a.dic && `DIČ ${a.dic}`].filter(Boolean).join(", "));
+    const p = line("ARES", text, a.dissolved ? "err" : "");
+    if (!readOnly()) {
+      p.append(" ", button("Převzít název a adresu", () => {
+        for (const [f, v] of [["supplier_name", a.name], ["supplier_address", a.address]]) {
+          const input = $(`#f-${f}`);
+          if (!v || input.value === v) continue;
+          input.value = v;
+          sourceOf.delete(input);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        refreshBoxes();
+      }));
+    }
+  } else {
+    line("ARES", { not_found: "IČO nebylo nalezeno", error: "nedostupný — zkuste později", skipped: "neověřováno" }[rep.ares_status],
+      rep.ares_status === "not_found" ? "warn" : "muted");
+  }
+  if (rep.vat_status === "ok") {
+    const payers = rep.vat.filter((p) => p.status !== "NENALEZEN");
+    const bad = payers.find((p) => p.status === "ANO");
+    const accounts = payers.flatMap((p) => p.accounts.filter((u) => !u.published_until));
+    const text = bad
+      ? `NESPOLEHLIVÝ PLÁTCE${bad.unreliable_since ? ` od ${czDate(bad.unreliable_since)}` : ""}`
+      : payers.length ? "spolehlivý plátce DPH" : "není v registru plátců DPH";
+    const p = line("Registr DPH", text, bad ? "err" : payers.length ? "ok" : "warn");
+    if (accounts.length) {
+      const d = el("details", "reg-accounts");
+      d.append(el("summary", null, `zveřejněné účty (${accounts.length})`));
+      const ul = el("ul");
+      for (const u of accounts) {
+        ul.append(el("li", null, u.number ? `${u.prefix ? `${u.prefix}-` : ""}${u.number}/${u.bank_code}` : u.other));
+      }
+      d.append(ul);
+      p.append(" ", d);
+    }
+  } else if (rep.vat_status !== "skipped") {
+    line("Registr DPH", "nedostupný — zkuste později", "muted");
+  }
+  const foot = line("", `Ověřeno ${new Date(rep.checked_at).toLocaleString("cs-CZ")}`, "muted");
+  if (rep.error) foot.append(` · ${rep.error}`);
+  if (!readOnly()) foot.append(" ", button("Ověřit znovu", () => verifyNow(true)));
+}
+
 // --- Values on the document ----------------------------------------------------
 
 const FIELD_KINDS = {
-  supplier_ico: "ico", supplier_dic: "code", invoice_number: "code", currency: "currency",
-  issue_date: "date", due_date: "date", name: "text",
+  supplier_ico: "ico", buyer_ico: "ico", supplier_dic: "code", buyer_dic: "code", invoice_number: "code",
+  variable_symbol: "code", currency: "currency", issue_date: "date", taxable_supply_date: "date", due_date: "date",
+  supplier_bank_account: "account", supplier_iban: "iban",
+  supplier_name: "text", buyer_name: "text", supplier_address: "text", name: "text",
 }; // all other fields hold amounts
 const sourceOf = new WeakMap(); // input -> id of the box its value was read from (per element: rows can be removed)
 const readOnly = () => $("#form-fields").disabled;
@@ -413,8 +759,8 @@ const readOnly = () => $("#form-fields").disabled;
 function fieldPath(input) {
   const field = input.closest(".field")?.dataset.field;
   if (field) return field;
-  const row = input.closest("#items-body tr");
-  return row && input.dataset.k ? `line_items.${row.sectionRowIndex}.${input.dataset.k}` : null;
+  const row = input.closest("tbody[data-list] tr");
+  return row && input.dataset.k ? `${row.parentElement.dataset.list}.${row.sectionRowIndex}.${input.dataset.k}` : null;
 }
 const fieldKind = (input) => FIELD_KINDS[fieldPath(input).split(".").pop()] || "amount";
 const fieldInputs = () => [...$("#form-fields").querySelectorAll("input")].filter(fieldPath);
@@ -422,7 +768,8 @@ const fieldInputs = () => [...$("#form-fields").querySelectorAll("input")].filte
 function fieldLabel(input) {
   const field = input.closest(".field");
   if (field) return field.querySelector("label").firstChild.textContent.trim();
-  return `Položka ${input.closest("tr").sectionRowIndex + 1}: ${input.getAttribute("aria-label")}`;
+  const row = input.closest("tr");
+  return `${LISTS[row.parentElement.dataset.list].label} ${row.sectionRowIndex + 1}: ${input.getAttribute("aria-label")}`;
 }
 
 // The value a box gives a field of this kind, formatted like the server's JSON (dates ISO, "35090").
@@ -528,31 +875,45 @@ function drawArrow() {
 function scheduleValidate() {
   clearTimeout(state.validateTimer);
   state.validateTimer = setTimeout(async () => {
-    if (!state.docId) return;
+    const docId = state.docId;
+    if (!docId) return;
+    const seq = ++state.reqSeq;
     try {
-      const { issues } = await api(`/api/documents/${state.docId}/validate`, jsonOpts("POST", collectForm()));
+      const { issues, duplicates } = await api(`/api/documents/${docId}/validate`, jsonOpts("POST", collectForm()));
+      if (seq !== state.reqSeq || docId !== state.docId) return; // a newer answer is on its way
       showIssues(issues);
+      showDuplicates(duplicates);
     } catch { /* live validation is best-effort */ }
   }, 400);
 }
 
 // --- Actions -----------------------------------------------------------------
 
-async function upload(file) {
-  if (!file) return;
-  const choice = selectedProvider();
+async function uploadFiles(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  const choice = selectedProvider(); // one consent for the whole batch
   if (!choice) return;
-  const fd = new FormData();
-  fd.append("file", file);
-  fd.append("provider", choice.provider);
-  fd.append("cloud_consent", choice.cloud_consent);
-  try {
-    const meta = await api("/api/documents", { method: "POST", body: fd });
-    await refreshList();
-    await openDoc(meta.id);
-  } catch (e) {
-    toast(e.message, true);
+  const failed = [];
+  let first = null;
+  for (const file of files) {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("provider", choice.provider);
+    fd.append("cloud_consent", choice.cloud_consent);
+    try {
+      const meta = await api("/api/documents", { method: "POST", body: fd });
+      first ??= meta.id;
+    } catch (e) {
+      failed.push(`${file.name}: ${e.message}`);
+    }
   }
+  await refreshList();
+  const ok = files.length - failed.length;
+  if (failed.length) toast(`Nahráno ${ok} z ${files.length}. ${failed.join("; ")}`, true);
+  else if (files.length > 1) toast(`Nahráno ${ok} souborů — zpracovávají se postupně ve frontě`);
+  // The reviewer keeps working on the open document; the new ones wait in the list.
+  if (first && !state.docId) navigate(first);
 }
 
 async function handleUnprocessable(e) {
@@ -564,12 +925,182 @@ async function handleUnprocessable(e) {
   }
 }
 
-$("#file-input").addEventListener("change", (e) => {
-  upload(e.target.files[0]);
-  e.target.value = "";
+const canEdit = () => !!state.docId && !$("#invoice-form").hidden && !readOnly();
+
+async function saveDraft({ silent = false } = {}) {
+  if (!canEdit()) return true;
+  try {
+    await api(`/api/documents/${state.docId}/draft`, jsonOpts("PUT", collectForm()));
+    state.dirty = false;
+    if (!silent) toast("Rozpracovaná data uložena");
+    refreshList();
+    return true;
+  } catch (e) {
+    if (!silent) handleUnprocessable(e);
+    return false;
+  }
+}
+
+let approving = false;
+async function approveCurrent() {
+  if (!canEdit() || approving) return;
+  const hasErrors = document.querySelector(".field.error, tbody[data-list] td.error");
+  if (hasErrors && !confirm("Některá pole obsahují chyby. Opravdu schválit?")) return;
+  approving = true;
+  try {
+    await api(`/api/documents/${state.docId}/approve`, jsonOpts("POST", collectForm()));
+    state.dirty = false;
+    toast("Faktura schválena — export je připraven ke stažení");
+    await openDoc(state.docId, { reloadPreview: false });
+    if ($("#opt-auto-next").checked) navigate(nextToReview());
+  } catch (err) {
+    handleUnprocessable(err);
+  } finally {
+    approving = false;
+  }
+}
+
+function filenameFrom(disposition) {
+  const utf = /filename\*=UTF-8''([^;]+)/i.exec(disposition || "");
+  if (utf) return decodeURIComponent(utf[1]);
+  return /filename="([^"]+)"/i.exec(disposition || "")?.[1];
+}
+
+async function download(url, opts) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw apiError(res, await res.json().catch(() => null));
+  const blob = await res.blob();
+  const a = el("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filenameFrom(res.headers.get("Content-Disposition")) || "export";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  return res;
+}
+
+const FORMAT_LABELS = { isdoc: "ISDOC", pohoda: "Pohoda XML", json: "JSON" };
+
+function renderExports(doc) {
+  const approved = doc.meta.status === "approved";
+  $("#export-group").hidden = !approved;
+  const notes = $("#export-notes");
+  notes.replaceChildren();
+  notes.hidden = true;
+  if (!approved) return;
+  const checks = doc.exports || {};
+  for (const btn of document.querySelectorAll("#export-group [data-export]")) {
+    const c = checks[btn.dataset.export];
+    btn.disabled = !!c?.errors.length;
+    btn.title = c?.errors.length ? c.errors.map((i) => i.message).join("\n") : "";
+  }
+  // One line per message, with the formats it concerns.
+  const messages = new Map();
+  for (const [fmt, c] of Object.entries(checks)) {
+    for (const i of [...c.errors, ...c.warnings]) {
+      const key = `${i.level}|${i.message}`;
+      messages.set(key, [...(messages.get(key) || []), FORMAT_LABELS[fmt]]);
+    }
+  }
+  for (const [key, fmts] of messages) {
+    const [level, message] = key.split("|");
+    notes.append(el("div", level === "error" ? "err" : "warn", `${fmts.join(", ")}: ${message}`));
+  }
+  notes.hidden = !messages.size;
+}
+
+function exportProblems(e) {
+  return e.status === 422 && Array.isArray(e.body?.detail) ? e.body.detail : null;
+}
+
+$("#export-group").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-export]");
+  if (!btn || !state.docId) return;
+  try {
+    await download(`/api/documents/${state.docId}/export?format=${btn.dataset.export}`);
+    refreshList();
+  } catch (err) {
+    const problems = exportProblems(err);
+    toast(problems ? problems.map((p) => p.message).join("; ") : err.message, true);
+  }
 });
 
-$("#doc-select").addEventListener("change", (e) => openDoc(e.target.value));
+$("#btn-bulk-export").addEventListener("click", async () => {
+  const ids = [...state.checked];
+  const format = $("#bulk-format").value;
+  const run = (skip) => download("/api/export", jsonOpts("POST", { ids, format, skip_invalid: skip }));
+  try {
+    await run(false);
+    toast(`Exportováno ${ids.length} ${ids.length === 1 ? "dokument" : ids.length < 5 ? "dokumenty" : "dokumentů"}`);
+  } catch (err) {
+    const problems = exportProblems(err);
+    if (!problems) return toast(err.message, true);
+    const rest = ids.length - problems.length;
+    const list = problems.map((p) => `– ${p.source_filename || p.id}: ${p.message}`).join("\n");
+    if (rest <= 0) return toast(`Vybrané dokumenty nelze exportovat:\n${list}`, true);
+    if (!confirm(`Nelze exportovat ${problems.length}:\n${list}\n\nExportovat zbývajících ${rest}?`)) return;
+    try {
+      await run(true);
+    } catch (err2) {
+      return toast(err2.message, true);
+    }
+  }
+  refreshList();
+});
+
+$("#check-all").addEventListener("change", (e) => {
+  for (const d of visibleDocs()) {
+    if (d.status !== "approved") continue;
+    if (e.target.checked) state.checked.add(d.id);
+    else state.checked.delete(d.id);
+  }
+  renderList();
+});
+
+$("#doc-list").addEventListener("change", (e) => {
+  if (!e.target.matches(".doc-check")) return;
+  const id = e.target.closest(".doc-row").dataset.id;
+  if (e.target.checked) state.checked.add(id);
+  else state.checked.delete(id);
+  renderBulkBar();
+});
+
+$("#doc-list").addEventListener("click", (e) => {
+  const link = e.target.closest(".doc-link");
+  if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return; // new tab etc. stays native
+  e.preventDefault();
+  navigate(link.closest(".doc-row").dataset.id);
+});
+
+$("#doc-filters").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-filter]");
+  if (!btn) return;
+  state.filter = btn.dataset.filter;
+  prefs.set("docFilter", state.filter);
+  renderList();
+});
+
+$("#doc-search").addEventListener("input", (e) => {
+  state.search = e.target.value;
+  renderList();
+});
+
+$("#btn-next-review").addEventListener("click", () => {
+  const id = nextToReview();
+  if (id) navigate(id);
+  else toast("Žádný další dokument ke kontrole");
+});
+
+$("#opt-auto-next").addEventListener("change", (e) => prefs.set("autoNext", e.target.checked ? "1" : ""));
+
+$("#btn-sidebar").addEventListener("click", () => document.body.classList.toggle("sidebar-open"));
+$("#btn-shortcuts").addEventListener("click", () => $("#shortcuts").showModal());
+
+$("#file-input").addEventListener("change", (e) => {
+  uploadFiles(e.target.files);
+  e.target.value = "";
+});
 
 $("#provider-select").addEventListener("change", (e) => {
   const p = e.target.value;
@@ -579,22 +1110,27 @@ $("#provider-select").addEventListener("change", (e) => {
   }
 });
 
-$("#btn-add-item").addEventListener("click", () => {
-  addItemRow().querySelector("input").focus();
-  scheduleValidate();
-});
+for (const [btn, list] of [["#btn-add-item", "line_items"], ["#btn-add-vat", "vat_breakdown"]]) {
+  $(btn).addEventListener("click", () => {
+    addRow(list).querySelector("input").focus();
+    state.dirty = true;
+    scheduleValidate();
+  });
+}
 
-$("#items-body").addEventListener("click", (e) => {
+$("#invoice-form").addEventListener("click", (e) => {
   if (e.target.matches("[data-remove]")) {
     const row = e.target.closest("tr");
     if (row.contains(state.selected)) state.selected = null;
     row.remove();
+    state.dirty = true;
     refreshBoxes();
     scheduleValidate();
   }
 });
 
 $("#invoice-form").addEventListener("input", (e) => {
+  state.dirty = true;
   if (e.isTrusted && sourceOf.has(e.target)) {
     // Typing keeps the box only while the value still equals what was read there.
     const kind = fieldKind(e.target);
@@ -604,6 +1140,7 @@ $("#invoice-form").addEventListener("input", (e) => {
       refreshBoxes();
     }
   }
+  if (e.target.matches("#f-supplier_ico, #f-supplier_dic")) scheduleVerify();
   scheduleValidate();
   showConfidence();
 });
@@ -617,6 +1154,41 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !state.selected) return;
   if (document.activeElement === state.selected) state.selected.blur();
   selectField(null);
+});
+
+// Shortcuts: Ctrl+Enter / Ctrl+S / Alt+arrows work in fields too; single letters only outside them.
+document.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || e.isComposing || $("#shortcuts").open) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const target = e.target instanceof Element ? e.target : document.body;
+  if (mod && e.key === "Enter") {
+    e.preventDefault();
+    if (!e.repeat) approveCurrent();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    if (canEdit()) saveDraft();
+    return;
+  }
+  if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    if (target.matches("select, input[type=date]")) return; // Alt+↓ opens their pickers
+    e.preventDefault();
+    navigate(neighbour(e.key === "ArrowDown" ? 1 : -1));
+    return;
+  }
+  if (mod || e.altKey || target.closest("input, textarea, select, [contenteditable]")) return;
+  const actions = {
+    j: () => navigate(neighbour(1)),
+    k: () => navigate(neighbour(-1)),
+    n: () => navigate(nextToReview()),
+    "/": () => $("#doc-search").focus(),
+    "?": () => $("#shortcuts").showModal(),
+  };
+  const action = actions[e.key];
+  if (!action) return;
+  e.preventDefault();
+  action();
 });
 
 $("#pages").addEventListener("mousedown", (e) => {
@@ -655,27 +1227,8 @@ $(".viewer-bar").addEventListener("click", (e) => {
 
 window.addEventListener("resize", startArrow);
 
-$("#btn-save").addEventListener("click", async () => {
-  try {
-    await api(`/api/documents/${state.docId}/draft`, jsonOpts("PUT", collectForm()));
-    toast("Rozpracovaná data uložena");
-  } catch (e) {
-    handleUnprocessable(e);
-  }
-});
-
-$("#invoice-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const hasErrors = document.querySelector(".field.error, #items-body td.error");
-  if (hasErrors && !confirm("Některá pole obsahují chyby. Opravdu schválit?")) return;
-  try {
-    await api(`/api/documents/${state.docId}/approve`, jsonOpts("POST", collectForm()));
-    toast("Faktura schválena — JSON je připraven ke stažení");
-    await openDoc(state.docId, { reloadPreview: false });
-  } catch (err) {
-    handleUnprocessable(err);
-  }
-});
+$("#btn-save").addEventListener("click", () => saveDraft());
+$("#btn-approve").addEventListener("click", approveCurrent);
 
 $("#btn-reopen").addEventListener("click", async () => {
   try {
@@ -692,7 +1245,9 @@ $("#btn-reextract").addEventListener("click", async () => {
   if (!choice) return;
   try {
     await api(`/api/documents/${state.docId}/extract`, jsonOpts("POST", choice));
+    state.dirty = false;
     await openDoc(state.docId, { reloadPreview: false });
+    refreshList();
   } catch (e) {
     toast(e.message, true);
   }
@@ -701,10 +1256,13 @@ $("#btn-reextract").addEventListener("click", async () => {
 $("#btn-delete").addEventListener("click", async () => {
   if (!confirm("Smazat dokument včetně vytěžených dat?")) return;
   try {
+    const next = neighbour(1) || neighbour(-1);
     await api(`/api/documents/${state.docId}`, { method: "DELETE" });
-    state.docId = null;
+    state.dirty = false;
+    state.checked.delete(state.docId);
     await refreshList();
-    openDoc(null);
+    if (next) navigate(next);
+    else openDoc(null);
   } catch (e) {
     toast(e.message, true);
   }
@@ -721,12 +1279,15 @@ window.addEventListener("drop", (e) => {
   e.preventDefault();
   dragDepth = 0;
   document.body.classList.remove("dragging");
-  upload(e.dataTransfer.files[0]);
+  uploadFiles(e.dataTransfer.files);
 });
 
 // --- Init --------------------------------------------------------------------
 
 (async function init() {
+  const filter = prefs.get("docFilter", "all");
+  state.filter = FILTERS[filter] ? filter : "all";
+  $("#opt-auto-next").checked = !!prefs.get("autoNext", "");
   try {
     state.config = await api("/api/config");
     for (const [p, name] of Object.entries(CLOUD_PROVIDERS)) {
