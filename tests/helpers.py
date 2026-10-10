@@ -6,9 +6,15 @@ from decimal import Decimal
 
 from app import storage
 from app.config import settings
-from app.schema import ExtractionInfo, Invoice
+from app.schema import ExtractionInfo, Invoice, InvoiceLLM
 
 PDF = b"%PDF-1.4\n%fake\n"
+
+
+def llm_invoice(**fields) -> InvoiceLLM:
+    """A model output: every field is required in the LLM schema, so unset ones are null."""
+    empty = {f: None for f in InvoiceLLM.model_fields} | {"line_items": [], "vat_breakdown": []}
+    return InvoiceLLM(**(empty | fields))
 
 
 def sample_invoice(**overrides) -> Invoice:

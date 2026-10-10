@@ -1,7 +1,149 @@
 {
-  "_comment": "Ground-truth fixes where the approved invoice was wrong (checked against the OCR text). Applied in memory only; approved.json files are untouched.",
-  "fa-solaris.pdf": {"invoice_number": "2018-1011"},
-  "faktura-2-vzor.pdf": {"issue_date": "2023-04-21"},
-  "faktura-6-vzor.pdf": {"supplier_ico": "56789012", "supplier_dic": "SK2345678901"},
-  "faktura-cahnges.pdf": {"due_date": "2023-05-06"}
+ "_comment": "Ground truth checked against the OCR text: fixes where the approved invoice was wrong, and the fields of schema 1.1 for invoices approved before they existed (supplier_address is free text and not scored). Applied in memory only; approved.json files are untouched.",
+ "Invoice INV-2026-10042.pdf": {
+  "supplier_bank_account": null,
+  "supplier_iban": null,
+  "variable_symbol": null,
+  "taxable_supply_date": null,
+  "buyer_ico": null,
+  "buyer_dic": null,
+  "supplier_name": "NexusTech",
+  "buyer_name": "Global Dynamics Inc.",
+  "vat_breakdown": [
+   {
+    "rate": "8.5",
+    "base": "61650",
+    "vat": "5240.25"
+   }
+  ]
+ },
+ "fa-aurora.pdf": {
+  "supplier_bank_account": "1234/2010",
+  "supplier_iban": null,
+  "variable_symbol": "20250457",
+  "taxable_supply_date": "2025-02-19",
+  "buyer_ico": "28897501",
+  "buyer_dic": "CZ28897501",
+  "supplier_name": "Bořivoj Hejsek",
+  "buyer_name": "Apple Czech s.r.o.",
+  "vat_breakdown": [
+   {
+    "rate": "21",
+    "base": "125363.64",
+    "vat": "26326.36"
+   }
+  ]
+ },
+ "fa-solaris.pdf": {
+  "supplier_bank_account": "1234/1234",
+  "supplier_iban": null,
+  "variable_symbol": "20181011",
+  "taxable_supply_date": "2018-12-20",
+  "buyer_ico": "45126489",
+  "buyer_dic": null,
+  "supplier_name": "Bořivoj Hejsek",
+  "buyer_name": "Firma s.r.o.",
+  "vat_breakdown": [
+   {
+    "rate": "21",
+    "base": "6600",
+    "vat": "1386"
+   }
+  ],
+  "invoice_number": "2018-1011"
+ },
+ "faktura-2-vzor (1).pdf": {
+  "supplier_bank_account": null,
+  "supplier_iban": null,
+  "variable_symbol": "2026101",
+  "taxable_supply_date": "2026-04-21",
+  "buyer_ico": null,
+  "buyer_dic": null,
+  "supplier_name": "AutoServis Novotný s.r.o.",
+  "buyer_name": "Veronika Kováčová",
+  "vat_breakdown": [
+   {
+    "rate": "23",
+    "base": "343.25",
+    "vat": "78.95"
+   }
+  ]
+ },
+ "faktura-2-vzor.pdf": {
+  "supplier_bank_account": "5614511111/0800",
+  "supplier_iban": "CZ7808000000005614511111",
+  "variable_symbol": "2023101",
+  "taxable_supply_date": "2023-04-21",
+  "buyer_ico": null,
+  "buyer_dic": null,
+  "supplier_name": "AUTO - Remont s.r.o.",
+  "buyer_name": "Veronika Procházková",
+  "vat_breakdown": [
+   {
+    "rate": "21",
+    "base": "9430",
+    "vat": "1980.3"
+   }
+  ],
+  "issue_date": "2023-04-21"
+ },
+ "faktura-6-vzor.pdf": {
+  "supplier_bank_account": "2917585968/1100",
+  "supplier_iban": "SK1811000000002917585968",
+  "variable_symbol": "02826",
+  "taxable_supply_date": "2026-04-21",
+  "buyer_ico": "67890123",
+  "buyer_dic": "CZ6789012345",
+  "supplier_name": "Global Vision Consulting a.s.",
+  "buyer_name": "Dazzling Dolphins Dynamics s.r.o.",
+  "vat_breakdown": [
+   {
+    "rate": "0",
+    "base": "37500",
+    "vat": "0"
+   }
+  ],
+  "supplier_ico": "56789012",
+  "supplier_dic": "SK2345678901"
+ },
+ "faktura-7-vzor.pdf": {
+  "supplier_bank_account": "5614511111/0800",
+  "supplier_iban": "CZ7808000000005614511111",
+  "variable_symbol": "02926",
+  "taxable_supply_date": "2026-03-01",
+  "buyer_ico": null,
+  "buyer_dic": "FR12123456789",
+  "supplier_name": "Global Vision Consulting a.s.",
+  "buyer_name": "La Baguette Innovante",
+  "vat_breakdown": [
+   {
+    "rate": "0",
+    "base": "35625",
+    "vat": "0"
+   }
+  ]
+ },
+ "faktura-cahnges.pdf": {
+  "supplier_bank_account": "5614511111/0800",
+  "supplier_iban": "CZ7808000000005614511111",
+  "variable_symbol": "2023101",
+  "taxable_supply_date": "2023-04-21",
+  "buyer_ico": null,
+  "buyer_dic": null,
+  "supplier_name": "AUTO - Remont s.r.o.",
+  "buyer_name": "Veronika Procházková",
+  "vat_breakdown": [],
+  "due_date": "2023-05-06"
+ },
+ "zakazkovy-list-2-vzor.pdf": {
+  "supplier_bank_account": null,
+  "supplier_iban": "SK1111000000002916584855",
+  "variable_symbol": null,
+  "taxable_supply_date": null,
+  "buyer_ico": null,
+  "buyer_dic": null,
+  "supplier_name": "Chladný dych s.r.o.",
+  "buyer_name": "Ing. Lukáš Horváth",
+  "vat_breakdown": []
+ }
 }

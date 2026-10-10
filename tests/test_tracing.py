@@ -3,6 +3,7 @@ import pytest
 from app import tracing
 from app.config import settings
 from app.schema import ITEM_FIELDS, Invoice
+from helpers import llm_invoice
 
 
 @pytest.fixture
@@ -82,7 +83,6 @@ def test_openai_falls_back_without_logprobs(monkeypatch):
     from openai import BadRequestError
 
     from app import llm
-    from app.schema import InvoiceLLM
 
     monkeypatch.setattr(settings, "openai_api_key", "sk-test")
     p = llm.OpenAIProvider(model="no-logprobs-model")
@@ -90,9 +90,7 @@ def test_openai_falls_back_without_logprobs(monkeypatch):
 
     class Msg:
         refusal = None
-        parsed = InvoiceLLM(supplier_ico="12345679", supplier_dic=None, invoice_number=None, issue_date=None,
-                            due_date=None, subtotal=None, vat_rate=None, vat_amount=None,
-                            total_amount=None, currency=None, line_items=[])
+        parsed = llm_invoice(supplier_ico="12345679")
         content = parsed.model_dump_json()
 
     class Choice:
@@ -124,9 +122,7 @@ def test_groq_never_requests_logprobs(monkeypatch):
     assert str(p.client.base_url).startswith("https://api.groq.com/openai/v1")
     sent = {}
 
-    parsed = InvoiceLLM(supplier_ico="12345679", supplier_dic=None, invoice_number=None, issue_date=None,
-                        due_date=None, subtotal=None, vat_rate=None, vat_amount=None,
-                        total_amount=None, currency=None, line_items=[])
+    parsed = llm_invoice(supplier_ico="12345679")
     msg = type("M", (), {"refusal": None, "parsed": parsed, "content": parsed.model_dump_json()})
     choice = type("Ch", (), {"message": msg, "logprobs": None})
 

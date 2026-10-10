@@ -7,6 +7,8 @@ from app.schema import (
     ExportEnvelope, Invoice, InvoiceLLM, LineItemLLM, account_key, from_llm, parse_account, parse_date, vat_lines,
 )
 from app.validation import account_checksum_ok, iban_checksum_ok, ico_checksum_ok, validate_invoice
+from app.llm import clean_vat_breakdown, fill_document_vat_rate, fill_variable_symbol, swap_parties
+from helpers import llm_invoice
 
 
 def fields(issues, level=None):
@@ -132,7 +134,7 @@ def test_parse_date(s, expected):
 
 
 def test_from_llm_conversion():
-    raw = InvoiceLLM(
+    raw = llm_invoice(
         supplier_ico="123 456 79", supplier_dic="CZ12345679", invoice_number="FV-1",
         issue_date="1.3.2025", due_date="2025-03-15", subtotal=1000.41, vat_rate=21, vat_amount=210.09,
         total_amount=1210.5, currency="Kč",
@@ -147,11 +149,7 @@ def test_from_llm_conversion():
 
 
 def test_from_llm_amounts_not_in_exponent_notation():
-    raw = InvoiceLLM(
-        supplier_ico=None, supplier_dic=None, invoice_number=None, issue_date=None,
-        due_date=None, subtotal=None, vat_rate=None, vat_amount=None, total_amount=35090.0, currency=None,
-        line_items=[],
-    )
+    raw = llm_invoice(total_amount=35090.0)
     assert from_llm(raw).model_dump(mode="json")["total_amount"] == "35090"
 
 
@@ -393,3 +391,61 @@ def test_old_documents_still_load():
     assert env.schema_version == "1.0" and env.supplier_check is None
     assert ExportEnvelope(document_id="x", source_filename="a.pdf", approved_at="2025-03-05T10:12:00Z",
                           extraction=None, invoice=inv).schema_version == "1.1"
+
+
+# --- post-processing of model output ---------------------------------------------
+
+def test_from_llm_keeps_only_payment_values():
+    inv = from_llm(llm_invoice(supplier_bank_account="Tatra banka a.s. 2917585968/1100", variable_symbol="Kč",
+                               supplier_iban="SK47533713"))
+    assert (inv.supplier_bank_account, inv.supplier_iban, inv.variable_symbol) == ("2917585968/1100", None, None)
+    inv = from_llm(llm_invoice(supplier_bank_account="Česká spořitelna, a.s."))
+    assert inv.supplier_bank_account is None
+    inv = from_llm(llm_invoice(supplier_bank_account="CZ78 0800 0000 0056 1451 1111"))
+    assert (inv.supplier_bank_account, inv.supplier_iban) == (None, "CZ7808000000005614511111")
+    inv = from_llm(llm_invoice(supplier_bank_account="19 - 2000145399 / 0800", taxable_supply_date="21.4.2023",
+                               buyer_ico="CZ 2708 2440", vat_breakdown=[{"rate": 21, "base": 100.0, "vat": 21.0}]))
+    assert inv.supplier_bank_account == "19-2000145399/0800" and inv.taxable_supply_date == date(2023, 4, 21)
+    assert inv.buyer_ico == "27082440" and inv.vat_breakdown[0].base == Decimal(100)
+
+
+def test_clean_vat_breakdown():
+    inv = valid_invoice(vat_breakdown=[
+        {"rate": "0.085", "base": "61650", "vat": "5240.25"},  # rate as a fraction
+        {"rate": "21", "base": "7986", "vat": "1386"},  # base including VAT
+        {"rate": "12", "base": "0", "vat": "0"},  # printed but unused rate
+        {"rate": "15"},
+    ])
+    rows = clean_vat_breakdown(inv).vat_breakdown
+    assert [(r.rate, r.base, r.vat) for r in rows] == [
+        (Decimal("8.5"), Decimal(61650), Decimal("5240.25")), (Decimal(21), Decimal(6600), Decimal(1386))]
+    total_row = valid_invoice(vat_breakdown=[{"rate": "21", "base": "1000", "vat": "210"},
+                                             {"rate": "12", "base": "500", "vat": "60"}, {"base": "1500", "vat": "270"}])
+    assert len(clean_vat_breakdown(total_row).vat_breakdown) == 2
+
+
+def test_document_rate_from_recap():
+    one = valid_invoice(vat_rate=None, subtotal=None, total_amount="1210",
+                        vat_breakdown=[{"rate": "21", "base": "1000", "vat": "210"}])
+    assert fill_document_vat_rate(one, "").vat_rate == Decimal(21)
+    two = multi_rate(vat_rate=None)
+    assert fill_document_vat_rate(two, "DPH 21 %").vat_rate is None
+
+
+def test_variable_symbol_filled_from_invoice_number():
+    inv = valid_invoice(invoice_number="2025-0457", variable_symbol=None)
+    assert fill_variable_symbol(inv, "Variabilní symbol\n20250457").variable_symbol == "20250457"
+    assert fill_variable_symbol(inv, "Faktura 2025-0457").variable_symbol is None  # no VS label
+    assert fill_variable_symbol(inv, "Variabilní symbol\n99").variable_symbol is None  # number not in text
+    assert fill_variable_symbol(inv, "Variabilní symbol 120250457").variable_symbol is None
+
+
+def test_parties_swapped_when_model_took_us_for_supplier(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "own_ico", "27082440")
+    inv = valid_invoice(supplier_ico="27082440", supplier_name="My s.r.o.", buyer_ico="12345679", buyer_name="Dodavatel")
+    out = swap_parties(inv)
+    assert (out.supplier_ico, out.supplier_name, out.buyer_ico, out.buyer_name) == \
+        ("12345679", "Dodavatel", "27082440", "My s.r.o.")
+    assert swap_parties(valid_invoice(buyer_ico="27082440")).supplier_ico == "12345679"

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from . import tracing
 from .confidence import ConfidenceReport, OcrQuality, build_report, model_probabilities
 from .config import settings
-from .schema import ExtractionInfo, Invoice, InvoiceLLM, from_llm
+from .schema import SCHEMA_VERSION, ExtractionInfo, Invoice, InvoiceLLM, VatLine, from_llm
 
 log = logging.getLogger(__name__)
 
@@ -73,12 +73,16 @@ class OllamaProvider:
                 "format": InvoiceLLM.model_json_schema(),
                 "stream": False,
                 "logprobs": True,
-                "options": {"temperature": 0, "num_ctx": 8192},
+                "options": {"temperature": 0, "num_ctx": settings.ollama_num_ctx},
             },
             timeout=settings.ollama_timeout_s,
         )
         resp.raise_for_status()
         data = resp.json()
+        used = (data.get("prompt_eval_count") or 0) + (data.get("eval_count") or 0)
+        if used > 0.9 * settings.ollama_num_ctx:
+            log.warning("Ollama used %d of %d context tokens; the invoice text may be cut (raise OLLAMA_NUM_CTX)",
+                        used, settings.ollama_num_ctx)
         return {"content": data["message"]["content"], "logprobs": data.get("logprobs") or []}
 
     def extract(self, markdown: str) -> RawExtraction:
@@ -191,22 +195,59 @@ _TAX_RATE_RE = re.compile(
 _TOTAL_TOLERANCE = Decimal("1")
 
 
-def fill_document_vat_rate(invoice: Invoice, markdown: str) -> Invoice:
-    """Set the invoice-level VAT rate from the text when the model left it empty.
+def _fix_vat_line(r: VatLine) -> VatLine:
+    """Two slips of small models, fixed only when the amounts prove them: the rate as a fraction
+    (0.085 for 8.5 %) and the base including VAT."""
+    if r.rate is None or r.base is None or r.vat is None:
+        return r
+    if 0 < r.rate < 1 and abs(r.base * r.rate - r.vat) <= _TOTAL_TOLERANCE:
+        r = r.model_copy(update={"rate": (r.rate * 100).normalize()})
+    if abs(r.base * r.rate / 100 - r.vat) > _TOTAL_TOLERANCE \
+            and abs((r.base - r.vat) * r.rate / 100 - r.vat) <= _TOTAL_TOLERANCE:
+        r = r.model_copy(update={"base": r.base - r.vat})
+    return r
 
-    Only when the document mentions exactly one tax rate and the amounts confirm it. Done in
-    code rather than in the prompt: prompt wording for this measurably hurt date extraction.
+
+def clean_vat_breakdown(invoice: Invoice) -> Invoice:
+    """Drop recap rows that carry nothing: rates without amounts (some systems print every rate)
+    and a "Celkem" row that only sums the others."""
+    rows = [_fix_vat_line(r) for r in invoice.vat_breakdown
+            if any(v is not None and v != 0 for v in (r.base, r.vat))]
+
+    def is_sum(r) -> bool:
+        others = [o for o in rows if o is not r]
+        return r.rate is None and len(others) >= 2 and r.base is not None and all(o.base is not None for o in others) \
+            and abs(sum((o.base for o in others), Decimal(0)) - r.base) <= _TOTAL_TOLERANCE
+
+    rows = [r for r in rows if not is_sum(r)]
+    if rows == invoice.vat_breakdown:
+        return invoice
+    return invoice.model_copy(update={"vat_breakdown": rows})
+
+
+def fill_document_vat_rate(invoice: Invoice, markdown: str) -> Invoice:
+    """Set the invoice-level VAT rate when the model left it empty.
+
+    Only for a single rate — from a one-row VAT recap, else from the only rate the text mentions —
+    and only when the amounts confirm it. Done in code rather than in the prompt: prompt wording
+    for this measurably hurt date extraction.
     """
     if invoice.vat_rate is not None or invoice.total_amount is None:
         return invoice
     if any(li.vat_rate is not None for li in invoice.line_items):
         return invoice  # rates are stated per row
-    rates = {Decimal(m.replace(",", ".")).normalize() for m in _TAX_RATE_RE.findall(markdown)}
-    rates.discard(Decimal(0))
+    recap = {r.rate for r in invoice.vat_breakdown if r.rate is not None}
+    if recap:
+        rates = recap
+    else:
+        rates = {Decimal(m.replace(",", ".")).normalize() for m in _TAX_RATE_RE.findall(markdown)}
+        rates.discard(Decimal(0))
     if len(rates) != 1:
         return invoice
     rate = rates.pop()
     base = invoice.subtotal
+    if base is None and len(invoice.vat_breakdown) == 1:
+        base = invoice.vat_breakdown[0].base
     if base is None and invoice.line_items and all(li.total is not None for li in invoice.line_items):
         base = sum((li.total for li in invoice.line_items), Decimal(0))
     if base is None or abs(base * (1 + rate / 100) - invoice.total_amount) > _TOTAL_TOLERANCE:
@@ -214,10 +255,44 @@ def fill_document_vat_rate(invoice: Invoice, markdown: str) -> Invoice:
     return invoice.model_copy(update={"vat_rate": rate})
 
 
+_VS_LABEL_RE = re.compile(r"(?i)variab|\bv\.?\s?s\.?(?=[\s:])|payment reference")
+
+
+def fill_variable_symbol(invoice: Invoice, markdown: str) -> Invoice:
+    """The variable symbol is usually the invoice number's digits; small models often leave it out
+    when its label and value are apart. Filled only when the text has a VS label and that number."""
+    if invoice.variable_symbol or not invoice.invoice_number or not _VS_LABEL_RE.search(markdown):
+        return invoice
+    digits = re.sub(r"\D", "", invoice.invoice_number)
+    if not 1 <= len(digits) <= 10 or not re.search(rf"(?<![\d/.-]){digits}(?![\d/.-])", markdown):
+        return invoice
+    return invoice.model_copy(update={"variable_symbol": digits})
+
+
+_PARTY_FIELDS = ("name", "ico", "dic")
+
+
+def swap_parties(invoice: Invoice) -> Invoice:
+    """A received invoice is addressed to us: when the model took our company for the supplier, swap."""
+    own = settings.own_ico
+    if not own or invoice.supplier_ico != own or not invoice.buyer_ico or invoice.buyer_ico == own:
+        return invoice
+    update = {}
+    for k in _PARTY_FIELDS:
+        update[f"supplier_{k}"], update[f"buyer_{k}"] = getattr(invoice, f"buyer_{k}"), getattr(invoice, f"supplier_{k}")
+    return invoice.model_copy(update=update)
+
+
+def postprocess(invoice: Invoice, markdown: str) -> Invoice:
+    """Deterministic fixes after the model, kept out of the prompt (wording there hurt dates)."""
+    invoice = clean_vat_breakdown(swap_parties(invoice))
+    return fill_variable_symbol(fill_document_vat_rate(invoice, markdown), markdown)
+
+
 @traceable(name="extract_invoice", run_type="chain")
 def _traced_extract(p, markdown: str, ocr: OcrQuality | None) -> tuple[Invoice, ConfidenceReport, str | None]:
     raw = p.extract(markdown)
-    raw.invoice = fill_document_vat_rate(raw.invoice, markdown)
+    raw.invoice = postprocess(raw.invoice, markdown)
     report = build_report(raw.invoice, markdown, model_probabilities(raw.content, raw.logprobs), ocr)
     tracing.annotate({"confidence_overall": report.overall})
     return raw.invoice, report, tracing.current_run_id()
@@ -228,7 +303,7 @@ def extract_invoice(
 ) -> tuple[Invoice, ExtractionInfo, ConfidenceReport, str | None]:
     """Returns the invoice, provider info, confidence report and the LangSmith run id (None when not traced)."""
     p = get_provider(provider)
-    meta = {"document_id": doc_id, "provider": p.name, "model": p.model}
+    meta = {"document_id": doc_id, "provider": p.name, "model": p.model, "schema_version": SCHEMA_VERSION}
     with tracing.trace_context(p.name, meta):
         invoice, report, run_id = _traced_extract(p, markdown, ocr)
     return invoice, ExtractionInfo(provider=p.name, model=p.model), report, run_id

@@ -15,6 +15,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
 
+SCHEMA_VERSION = "1.1"
+
 # Exact decimal, serialized as a plain digit string in JSON (never "3.509E+4").
 Amount = Annotated[Decimal, PlainSerializer(lambda d: format(d, "f"), return_type=str, when_used="json")]
 
@@ -113,7 +115,7 @@ class SupplierCheck(BaseModel):
 
 
 class ExportEnvelope(BaseModel):
-    schema_version: str = "1.1"  # stored 1.0 approvals keep their version when read
+    schema_version: str = SCHEMA_VERSION  # stored 1.0 approvals keep their version when read
     document_id: str
     source_filename: str
     approved_at: datetime
@@ -178,11 +180,18 @@ class LineItemLLM(BaseModel):
     total: float | None = Field(description="Celková cena řádku")
 
 
+class VatLineLLM(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rate: float | None = Field(description="Sazba DPH v procentech, např. 21")
+    base: float | None = Field(description="Základ daně v této sazbě")
+    vat: float | None = Field(description="DPH v této sazbě")
+
+
 class InvoiceLLM(BaseModel):
     model_config = ConfigDict(extra="forbid")
     supplier_ico: str | None = Field(description="IČO dodavatele, 8 číslic")
     supplier_dic: str | None = Field(description="DIČ dodavatele včetně prefixu země, např. CZ12345678")
-    invoice_number: str | None = Field(description="Číslo faktury / variabilní symbol dokladu")
+    invoice_number: str | None = Field(description="Číslo faktury (číslo dokladu)")
     issue_date: str | None = Field(description="Datum vystavení ve formátu YYYY-MM-DD")
     due_date: str | None = Field(description="Datum splatnosti ve formátu YYYY-MM-DD")
     total_amount: float | None = Field(description="Celková částka k úhradě včetně DPH")
@@ -193,6 +202,24 @@ class InvoiceLLM(BaseModel):
     )
     vat_amount: float | None = Field(description="DPH/daň celkem ze souhrnu faktury")
     line_items: list[LineItemLLM] = Field(description="Řádkové položky faktury")
+    # Fields of schema 1.1 come after line_items: the model generates keys in this order, so the
+    # tokens of the older fields stay as they were (checked with scripts/benchmark_models.py).
+    vat_breakdown: list[VatLineLLM] = Field(
+        description="Rekapitulace DPH: jeden řádek za každou sazbu, bez řádku Celkem; [] pokud ji doklad nemá"
+    )
+    supplier_name: str | None = Field(description="Obchodní jméno dodavatele")
+    supplier_address: str | None = Field(description="Adresa sídla dodavatele")
+    supplier_bank_account: str | None = Field(
+        description="Číslo bankovního účtu dodavatele ve tvaru [předčíslí-]číslo/kód banky"
+    )
+    supplier_iban: str | None = Field(description="IBAN dodavatele")
+    variable_symbol: str | None = Field(description="Variabilní symbol pro platbu")
+    taxable_supply_date: str | None = Field(
+        description="Datum uskutečnění zdanitelného plnění (DUZP) ve formátu YYYY-MM-DD"
+    )
+    buyer_name: str | None = Field(description="Obchodní jméno odběratele (kupujícího)")
+    buyer_ico: str | None = Field(description="IČO odběratele, 8 číslic")
+    buyer_dic: str | None = Field(description="DIČ odběratele včetně prefixu země")
 
 
 _DATE_FORMATS = ("%Y-%m-%d", "%d.%m.%Y", "%d. %m. %Y", "%d/%m/%Y", "%d-%m-%Y")
@@ -226,21 +253,57 @@ def to_decimal(value) -> Decimal | None:
 _CURRENCY_ALIASES = {"KČ": "CZK", "KC": "CZK", ",-": "CZK", "€": "EUR", "$": "USD"}
 
 
+def _digits(value: str | None) -> str | None:
+    return re.sub(r"\D", "", value) if value else None
+
+
+_ACCOUNT_IN_TEXT_RE = re.compile(r"(?<![\d/-])(?:\d{1,6}\s?-\s?)?\d{2,10}\s?/\s?\d{4}(?![\d/])")
+_IBAN_LIKE_RE = re.compile(r"[A-Z]{2}\d{2}[A-Z0-9]{10,30}")
+
+
+def _payment(account: str | None, iban: str | None, vs: str | None) -> tuple[str | None, str | None, str | None]:
+    """The model often copies the bank name with the number ("Tatra banka a.s. 2917585968/1100"),
+    or a label or currency as the variable symbol: keep only what has the shape of the value."""
+    compact_iban = re.sub(r"\s+", "", iban or "").upper()
+    if account and not iban and _IBAN_LIKE_RE.fullmatch(re.sub(r"\s+", "", account).upper()):
+        account, compact_iban = None, re.sub(r"\s+", "", account).upper()  # an IBAN in the account field
+    if account:
+        m = _ACCOUNT_IN_TEXT_RE.search(account)
+        account = m.group() if m else None
+    if vs and not re.search(r"\d", vs):
+        vs = None
+    return account, compact_iban if _IBAN_LIKE_RE.fullmatch(compact_iban) else None, vs
+
+
 def from_llm(raw: InvoiceLLM) -> Invoice:
     currency = (raw.currency or "").strip().upper() or None
     if currency:
         currency = _CURRENCY_ALIASES.get(currency, currency)
+    account, iban, vs = _payment(raw.supplier_bank_account, raw.supplier_iban, raw.variable_symbol)
     return Invoice(
-        supplier_ico=re.sub(r"\D", "", raw.supplier_ico) if raw.supplier_ico else None,
+        supplier_name=raw.supplier_name,
+        supplier_ico=_digits(raw.supplier_ico),
         supplier_dic=raw.supplier_dic,
+        supplier_address=raw.supplier_address,
+        supplier_bank_account=account,
+        supplier_iban=iban,
+        buyer_name=raw.buyer_name,
+        buyer_ico=_digits(raw.buyer_ico),
+        buyer_dic=raw.buyer_dic,
         invoice_number=raw.invoice_number,
+        variable_symbol=vs,
         issue_date=parse_date(raw.issue_date),
+        taxable_supply_date=parse_date(raw.taxable_supply_date),
         due_date=parse_date(raw.due_date),
         subtotal=to_decimal(raw.subtotal),
         vat_rate=to_decimal(raw.vat_rate),
         vat_amount=to_decimal(raw.vat_amount),
         total_amount=to_decimal(raw.total_amount),
         currency=currency,
+        vat_breakdown=[
+            VatLine(rate=to_decimal(r.rate), base=to_decimal(r.base), vat=to_decimal(r.vat))
+            for r in raw.vat_breakdown
+        ],
         line_items=[
             LineItem(
                 name=li.name or "",

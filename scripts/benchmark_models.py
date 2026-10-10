@@ -5,15 +5,20 @@ model gets the same stored OCR text, so only the semantic parsing is compared.
 OpenAI models receive the extracted text of the invoices — run only on
 documents that may be sent to the cloud. LangSmith tracing is disabled.
 
+Only fields the ground truth knows are scored: an approval made before a field existed (its
+approved.json lacks the key) and without an entry in benchmark_corrections.json doesn't count
+a correct new extraction as wrong.
+
 Usage:
-  PYTHONPATH=. .venv/bin/python scripts/benchmark_models.py \\
+  PYTHONPATH=. .venv/bin/python scripts/benchmark_models.py [--dump DIR] \\
       ollama:qwen2.5:3b openai:gpt-4o-mini openai:gpt-5.4-mini openai:gpt-6-sol
 """
 
+import argparse
 import json
 import re
-import sys
 import time
+from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
 
@@ -21,29 +26,34 @@ from langsmith import tracing_context
 
 from app import storage
 from app.confidence import build_report, level, model_probabilities
-from app.llm import ExtractionError, GroqProvider, OllamaProvider, OpenAIProvider
-from app.schema import ExportEnvelope, Invoice
+from app.llm import ExtractionError, GroqProvider, OllamaProvider, OpenAIProvider, postprocess
+from app.schema import LIST_FIELDS, ExportEnvelope, Invoice
 
-SCALARS = ("supplier_ico", "supplier_dic", "invoice_number", "issue_date", "due_date", "total_amount", "currency")
-ITEM_KEYS = ("name", "quantity", "unit_price", "total")  # vat_rate is newer than most approvals
+SCALARS = tuple(f for f in Invoice.model_fields if f not in LIST_FIELDS)
+ITEM_KEYS = ("name", "quantity", "unit_price", "vat_rate", "total")
 ROUND = Decimal("0.01")
 CORRECTIONS = Path(__file__).with_name("benchmark_corrections.json")
 
 
-def ground_truth() -> list[tuple[str, str, Invoice]]:
-    """Latest approved version per source file (skipping the generated sample)."""
+def ground_truth() -> list[tuple[str, str, Invoice, set[str]]]:
+    """Latest approved version per source file (skipping the generated sample), with the keys it knows."""
     latest: dict[str, tuple] = {}
     for m in storage.list_all():
         if m.status != "approved" or m.source_filename.startswith("sample_invoice"):
             continue
-        env = ExportEnvelope.model_validate_json(storage.approved_path(m.id).read_text("utf-8"))
+        raw = json.loads(storage.approved_path(m.id).read_text("utf-8"))
+        env = ExportEnvelope.model_validate(raw)
         if m.source_filename not in latest or env.approved_at > latest[m.source_filename][0]:
-            latest[m.source_filename] = (env.approved_at, m.id, env.invoice)
+            items = raw["invoice"].get("line_items") or [{}]
+            seen = set(raw["invoice"]) | {f"line_items.{k}" for k in items[0]}
+            latest[m.source_filename] = (env.approved_at, m.id, env.invoice, seen)
     fixes = json.loads(CORRECTIONS.read_text("utf-8")) if CORRECTIONS.is_file() else {}
-    return [
-        (name, doc_id, inv.model_copy(update=Invoice.model_validate(fixes.get(name, {})).model_dump(include=set(fixes.get(name, {})))))
-        for name, (_, doc_id, inv) in sorted(latest.items())
-    ]
+    out = []
+    for name, (_, doc_id, inv, seen) in sorted(latest.items()):
+        fix = fixes.get(name, {})
+        inv = Invoice.model_validate(inv.model_dump() | Invoice.model_validate(fix).model_dump(include=set(fix)))
+        out.append((name, doc_id, inv, seen | set(fix)))
+    return out
 
 
 def norm_text(s) -> str:
@@ -67,13 +77,14 @@ def item_total_ok(got, truth) -> bool:
     return any(abs(base * (1 + r / 100) - got.total) <= Decimal("0.02") for r in rates)
 
 
-def score(got: Invoice, truth: Invoice) -> dict[str, bool]:
+def score(got: Invoice, truth: Invoice, seen: set[str]) -> dict[str, bool]:
     """Field path -> correct?"""
-    res = {f: same(getattr(got, f), getattr(truth, f)) for f in SCALARS}
+    res = {f: same(getattr(got, f), getattr(truth, f)) for f in SCALARS if f in seen}
+    keys = [k for k in ITEM_KEYS if f"line_items.{k}" in seen or not truth.line_items]
     for i in range(max(len(got.line_items), len(truth.line_items))):
         g = got.line_items[i] if i < len(got.line_items) else None
         t = truth.line_items[i] if i < len(truth.line_items) else None
-        for k in ITEM_KEYS:
+        for k in keys:
             path = f"line_items.{i}.{k}"
             if g is None or t is None:
                 res[path] = False
@@ -81,7 +92,21 @@ def score(got: Invoice, truth: Invoice) -> dict[str, bool]:
                 res[path] = item_total_ok(g, t)
             else:
                 res[path] = same(getattr(g, k), getattr(t, k))
+    if "vat_breakdown" in seen:
+        # Rows aligned by rate: the order of a recap table carries no meaning.
+        got_rows = {r.rate.normalize(): r for r in got.vat_breakdown if r.rate is not None}
+        for i, t in enumerate(truth.vat_breakdown):
+            g = got_rows.pop(t.rate.normalize(), None) if t.rate is not None else None
+            res[f"vat_breakdown.{i}.rate"] = g is not None
+            for k in ("base", "vat"):
+                res[f"vat_breakdown.{i}.{k}"] = g is not None and same(getattr(g, k), getattr(t, k))
+        for rate in got_rows:  # rows the document doesn't have
+            res[f"vat_breakdown.+{rate}.rate"] = False
     return res
+
+
+def field_name(path: str) -> str:
+    return re.sub(r"\.(\d+|\+[\d.]+)\.", ".*.", path)
 
 
 def make(spec: str):
@@ -90,16 +115,17 @@ def make(spec: str):
     return providers[provider](model)
 
 
-def main(specs: list[str]) -> None:
+def main(specs: list[str], dump: Path | None = None) -> None:
     docs = ground_truth()
-    print(f"{len(docs)} schválených faktur: {', '.join(n for n, _, _ in docs)}\n", flush=True)
-    summary = []
+    print(f"{len(docs)} schválených faktur: {', '.join(n for n, *_ in docs)}\n", flush=True)
+    summary, per_field = [], {}
     for spec in specs:
         p = make(spec)
         n_ok = n_all = flagged_wrong = n_wrong = flagged_right = 0
         secs, failures, perfect = [], 0, 0
+        fields: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         print(f"== {spec}", flush=True)
-        for name, doc_id, truth in docs:
+        for name, doc_id, truth, seen in docs:
             md = storage.load_markdown(doc_id)
             t0 = time.time()
             try:
@@ -110,7 +136,15 @@ def main(specs: list[str]) -> None:
                 print(f"   {name:28} SELHALO: {e}", flush=True)
                 continue
             secs.append(time.time() - t0)
-            res = score(raw.invoice, truth)
+            raw.invoice = postprocess(raw.invoice, md)  # as in production
+            if dump:
+                out = dump / re.sub(r"[^\w.-]+", "_", spec)
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"{name}.json").write_text(raw.content, "utf-8")
+            res = score(raw.invoice, truth, seen)
+            for f, ok in res.items():
+                fields[field_name(f)][0] += ok
+                fields[field_name(f)][1] += 1
             conf = build_report(raw.invoice, md, model_probabilities(raw.content, raw.logprobs)).fields
             wrong = [f for f, ok in res.items() if not ok]
             for f, ok in res.items():
@@ -126,7 +160,19 @@ def main(specs: list[str]) -> None:
             print(f"   {name:28} {100 * (len(res) - len(wrong)) / len(res):5.1f} %  {secs[-1]:5.1f}s"
                   f"  chyby: {', '.join(wrong) if wrong else '—'}", flush=True)
         summary.append((spec, n_ok, n_all, perfect, len(docs), failures, secs, flagged_wrong, n_wrong, flagged_right))
+        per_field[spec] = fields
         print(flush=True)
+
+    print("PŘESNOST PO POLÍCH")
+    names = sorted({f for fields in per_field.values() for f in fields}, key=lambda f: (f.count("*"), f))
+    print(f"{'pole':26}" + "".join(f" {s[-18:]:>18}" for s in specs))
+    for f in names:
+        cells = []
+        for s in specs:
+            ok, n = per_field[s].get(f, (0, 0))
+            cells.append(f"{ok}/{n} {100 * ok / n:5.1f} %" if n else "—")
+        print(f"{f:26}" + "".join(f" {c:>18}" for c in cells))
+    print()
 
     print("SOUHRN")
     print(f"{'model':26} {'přesnost':>9} {'bez chyby':>10} {'Ø čas':>7} {'chyby zachycené jistotou':>26} {'plané poplachy':>15}")
@@ -139,4 +185,8 @@ def main(specs: list[str]) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or ["ollama:qwen2.5:3b", "openai:gpt-4o-mini", "openai:gpt-5.4-mini", "openai:gpt-6-sol"])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--dump", type=Path, help="write each model's raw JSON output here (for diffing runs)")
+    ap.add_argument("specs", nargs="*", default=["ollama:qwen2.5:3b", "openai:gpt-4o-mini", "openai:gpt-5.4-mini", "openai:gpt-6-sol"])
+    args = ap.parse_args()
+    main(args.specs, args.dump)

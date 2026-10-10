@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:3b"
     ollama_timeout_s: float = 300.0
+    # Ollama silently drops the start of a prompt that doesn't fit; long multi-page invoices may need more.
+    ollama_num_ctx: int = 8192
 
     # Cloud provider — only used when the key is set AND the user opts in per request.
     openai_api_key: str | None = None
@@ -29,6 +31,9 @@ class Settings(BaseSettings):
     ocr_confidence_threshold: float = 0.3
     # Small GPUs are better left to the LLM; set "auto" or "cuda" if VRAM allows.
     docling_device: str = "cpu"
+
+    # Our own company: the buyer on received invoices (exports, and swapping parties the model mixed up).
+    own_ico: str | None = None
 
     # LangSmith observability — off unless both the flag and the key are set (see app/tracing.py).
     langsmith_tracing: bool = False
