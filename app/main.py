@@ -5,11 +5,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
-from . import duplicates, layout, registry, storage, summary, tracing
+from . import duplicates, exports, layout, registry, storage, summary, tracing
+from .accounting import ExportError
 from .config import BASE_DIR, settings
 from .extraction import extract_document
 from .jobs import ProcessingQueue
@@ -261,7 +262,16 @@ def get_document(doc_id: str):
         # Recognized values with their boxes and the box each field was read from.
         "layout": _layout_payload(doc_id, draft),
         "approved_at": approved.approved_at.isoformat() if approved else None,
+        "exports": _export_check(doc_id) if approved else None,
     }
+
+
+def _export_check(doc_id: str) -> dict | None:
+    try:
+        return exports.check(doc_id)
+    except Exception:  # noqa: BLE001 — opening the document must not fail on an export problem
+        log.exception("doc %s: export check failed", doc_id)
+        return None
 
 
 @app.post("/api/documents/{doc_id}/validate")
@@ -369,16 +379,36 @@ def get_page(doc_id: str, page_no: int):
 
 
 @app.get("/api/documents/{doc_id}/export")
-def export(doc_id: str):
+def export(doc_id: str, format: exports.Format = "json"):
     meta = _get_meta(doc_id)
     if meta.status != "approved":
         raise HTTPException(409, "Export je možný až po schválení")
-    stem = meta.source_filename.rsplit(".", 1)[0]
-    return FileResponse(
-        storage.approved_path(doc_id),
-        media_type="application/json",
-        filename=f"{stem}.json",
-    )
+    try:
+        data = exports.render(doc_id, format)
+    except ExportError as e:
+        return JSONResponse(status_code=422, content={"detail": [i.model_dump() for i in e.issues]})
+    exports.mark_exported([doc_id], format)
+    return Response(data, media_type=exports.MEDIA_TYPES[format],
+                    headers={"Content-Disposition": exports.content_disposition(exports.filename(meta, format))})
+
+
+class BulkExportRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+    format: exports.Format
+    skip_invalid: bool = False
+
+
+@app.post("/api/export")
+def export_many(req: BulkExportRequest):
+    """Approved documents as a zip (JSON, ISDOC) or one Pohoda dataPack."""
+    try:
+        data, name, media_type, skipped = exports.render_many(req.ids, req.format, req.skip_invalid)
+    except exports.BulkExportError as e:
+        return JSONResponse(status_code=422, content={"detail": e.problems})
+    skipped_ids = {p["id"] for p in skipped}
+    exports.mark_exported([i for i in dict.fromkeys(req.ids) if i not in skipped_ids], req.format)
+    return Response(data, media_type=media_type, headers={
+        "Content-Disposition": exports.content_disposition(name), "X-Skipped-Documents": str(len(skipped))})
 
 
 @app.delete("/api/documents/{doc_id}", status_code=204)

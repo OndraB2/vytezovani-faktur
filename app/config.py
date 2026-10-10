@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -34,6 +35,19 @@ class Settings(BaseSettings):
 
     # Our own company: the buyer on received invoices (exports, and swapping parties the model mixed up).
     own_ico: str | None = None
+    own_dic: str | None = None
+    own_name: str | None = None
+    own_street: str | None = None  # "Ulice 123/4"
+    own_city: str | None = None
+    own_zip: str | None = None
+    own_country: str = "CZ"
+    own_from_ares: bool = True  # fill missing own details from ARES (only with REGISTRY_ENABLED)
+
+    # Pohoda XML import: Stormware's own samples are Windows-1250; the "ids" are shortcuts in Pohoda.
+    pohoda_encoding: Literal["windows-1250", "utf-8"] = "windows-1250"
+    pohoda_items: Literal["auto", "always", "never"] = "auto"
+    pohoda_accounting: str | None = None  # předkontace
+    pohoda_bank_account: str | None = None  # our bank account in Pohoda
 
     # Supplier verification in ARES and the VAT register (MF ČR) — off unless enabled; sends only IČO/DIČ.
     registry_enabled: bool = False

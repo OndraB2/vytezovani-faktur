@@ -10,4 +10,5 @@ openai
 langsmith          # volitelný monitoring (opt-in)
 python-dotenv
 pytest
+lxml               # testy: validace exportu ISDOC proti XSD
 reportlab

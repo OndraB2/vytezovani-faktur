@@ -105,6 +105,12 @@ def update_meta(doc_id: str, **changes) -> DocumentMeta:
         return meta
 
 
+def record_export(doc_id: str, fmt: str, when: datetime) -> None:
+    with _meta_lock:
+        meta = load_meta(doc_id)
+        save_meta(meta.model_copy(update={"exports": {**meta.exports, fmt: when}}))
+
+
 def original_path(meta: DocumentMeta) -> Path:
     return _dir(meta.id) / f"original.{meta.ext}"
 
