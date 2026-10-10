@@ -1,3 +1,4 @@
+from datetime import date
 from types import SimpleNamespace
 
 from docling_core.types.doc import BoundingBox, CoordOrigin
@@ -226,3 +227,75 @@ def test_identical_item_rows_stay_separate():
     assert src["line_items.0.name"] == (336, 57, "Licence software (roční)")
     assert src["line_items.1.name"] == (354, 57, "Licence software (roční)")
     assert src["line_items.1.total"][:2] == (354, 487)
+
+
+# --- schema 1.1 fields ------------------------------------------------------------------
+
+def test_duzp_variable_symbol_and_buyer_located():
+    inv = SAMPLE_INVOICE.model_copy(update={
+        "taxable_supply_date": date(2025, 3, 3), "variable_symbol": "20250042",
+        "buyer_ico": "00000019", "buyer_dic": "CZ00000019",
+    })
+    loc = located(SAMPLE, inv)
+    assert loc["issue_date"][0] == 224 and loc["taxable_supply_date"][0] == 242
+    assert loc["invoice_number"][0] == 206 and loc["variable_symbol"][0] == 278
+    assert loc["buyer_ico"][0] == 153 and loc["buyer_ico"][1] > 300
+    assert loc["buyer_dic"][0] == 165 and loc["buyer_dic"][1] > 300
+    assert loc["supplier_ico"][1] < 300
+
+
+PAYMENT = [
+    (470, [("Bankovní účet:", 57), ("19 - 2000145399 / 0800", 150)]),
+    (488, [("IBAN:", 57), ("CZ65 0800 0000 1920 0014 5399 GIBACZPX", 150)]),
+]
+
+
+def test_account_and_iban_candidates():
+    assert [c.account for c in values("Účet: 168067890 / 0300") if c.account] == ["168067890/0300"]
+    assert [c.iban for c in values("IBAN CZ6508000000192000145399") if c.iban] == ["CZ6508000000192000145399"]
+    assert not [c for c in values("DIČ: CZ12345679 1.3.2026") if c.iban or c.account]
+
+
+def test_account_and_iban_located():
+    inv = SAMPLE_INVOICE.model_copy(update={
+        "supplier_bank_account": "19-2000145399/0800", "supplier_iban": "CZ6508000000192000145399"})
+    loc = located(SAMPLE + PAYMENT, inv)
+    assert loc["supplier_bank_account"] == (470, 150, "19 - 2000145399 / 0800")
+    assert loc["supplier_iban"][::2] == (488, "CZ65 0800 0000 1920 0014 5399")
+    lay = build_layout(page(SAMPLE + PAYMENT))
+    pub = payload(lay, inv)
+    assert pub["candidates"][pub["sources"]["supplier_bank_account"]]["values"] == {"account": "19-2000145399/0800"}
+
+
+# Recap of a Pohoda-style invoice: the rate row and a "Celkem" row with the same amounts.
+RECAP = [
+    (500, [("Sazba", 57), ("Základ", 200), ("DPH", 300), ("Celkem", 400)]),
+    (518, [("Základní", 57), ("21 %", 150), ("530,58", 200), ("111,42", 300), ("642,00", 400)]),
+    (536, [("Celkem :", 57), ("530,58", 200), ("111,42", 300), ("642,00", 400)]),
+    (560, [("Celkem bez DPH:", 275), ("530,58", 400)]),
+    (578, [("Celkem k úhradě:", 275), ("642,00 Kč", 400)]),
+]
+
+
+def test_vat_recap_located_on_rate_row():
+    inv = Invoice.model_validate({
+        "subtotal": "530.58", "vat_amount": "111.42", "total_amount": "642", "currency": "CZK",
+        "vat_breakdown": [{"rate": "21", "base": "530.58", "vat": "111.42"}],
+    })
+    loc = located(RECAP, inv)
+    assert loc["vat_breakdown.0.rate"] == (518, 150, "21")
+    assert loc["vat_breakdown.0.base"] == (518, 200, "530,58")
+    assert loc["vat_breakdown.0.vat"] == (518, 300, "111,42")
+    assert loc["subtotal"][0] == 560
+
+
+def test_party_names_located():
+    rows = [
+        (60, [("ŠIMEK proficentrum s.r.o., Hlavní 12, Praha", 57)]),
+        (100, [("Odběratel: Firma s.r.o.", 303)]),
+        (700, [("ŠIMEK proficentrum s.r.o.", 57)]),
+    ]
+    inv = Invoice(supplier_name="ŠIMEK proficentrum s.r.o.", buyer_name="Firma s.r.o.")
+    loc = located(rows, inv)
+    assert loc["supplier_name"][0] == 60 and loc["supplier_name"][2].startswith("ŠIMEK proficentrum")
+    assert loc["buyer_name"][::2] == (100, "Firma s.r.o.")

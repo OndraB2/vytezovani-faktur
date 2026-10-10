@@ -19,8 +19,8 @@ from typing import Iterable
 from pydantic import BaseModel
 
 from .confidence import _DATE_RE, _MONTHS, _NAMED_DATE_RES, _compact, _readings
-from .schema import _CURRENCY_ALIASES, Invoice, parse_date, to_decimal
-from .validation import ISO_CURRENCIES
+from .schema import _CURRENCY_ALIASES, Invoice, account_key, parse_date, to_decimal
+from .validation import ISO_CURRENCIES, iban_checksum_ok
 
 Box = tuple[float, float, float, float]  # l, t, r, b in page points, top-left origin
 
@@ -120,6 +120,8 @@ class Candidate:
     percent: bool = False
     code: str | None = None
     currency: str | None = None
+    account: str | None = None  # Czech "[předčíslí-]číslo/kód banky", spaces removed
+    iban: str | None = None
     phrase: bool = False  # the whole phrase, offered for text fields (item names)
 
 
@@ -135,6 +137,27 @@ _CODE_RE = re.compile(r"(?<![\w/.,-])(?=[\w/-]*\d)[A-Za-z0-9][\w/-]*[A-Za-z0-9](
 _CURRENCY_RE = re.compile(
     r"(?<![A-Za-z])(?:" + "|".join(sorted(ISO_CURRENCIES)) + r")(?![A-Za-z])|(?<!\w)K[čČc](?!\w)|[€$]"
 )
+# "19-2000145399/0800", also with spaces around the separators as OCR and some layouts print it.
+_ACCOUNT_RE = re.compile(r"(?<![\w/.,-])(?:\d{1,6} ?- ?)?\d{2,10} ?/ ?\d{4}(?![\w/])")
+# An IBAN in one piece or in groups of four; the exact end is found by the check digits.
+_IBAN_RE = re.compile(r"(?<![A-Z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{1,4}){3,8}")
+# Lengths of common countries: with the check digits they keep neighbouring tokens out of the IBAN.
+_IBAN_LENGTHS = {"AT": 20, "BE": 16, "CH": 21, "CZ": 24, "DE": 22, "ES": 24, "FR": 27, "GB": 22, "HU": 28,
+                 "IT": 27, "NL": 18, "PL": 28, "SK": 24}
+
+
+def _find_ibans(text: str) -> list[tuple[int, int, str]]:
+    found = []
+    for m in _IBAN_RE.finditer(text):
+        groups = list(re.finditer(r"\S+", m.group()))
+        for g in reversed(groups):  # longest valid prefix: a trailing "GIBACZPX" is not part of it
+            raw = m.group()[:g.end()]
+            iban = raw.replace(" ", "")
+            if len(iban) == _IBAN_LENGTHS.get(iban[:2], len(iban)) and 15 <= len(iban) <= 34 \
+                    and iban_checksum_ok(iban):
+                found.append((m.start(), m.start() + len(raw), iban))
+                break
+    return found
 
 
 def _line_text(line: Line) -> tuple[str, list[int]]:
@@ -238,6 +261,11 @@ def candidates(layout: Layout) -> list[Candidate]:
         for m in _CURRENCY_RE.finditer(text):
             if cur := _currency(m.group()):
                 spans.setdefault(m.span(), {})["currency"] = cur
+        for m in _ACCOUNT_RE.finditer(text):
+            if not _overlaps(m.span(), dates):
+                spans.setdefault(m.span(), {})["account"] = m.group().replace(" ", "")
+        for s, e, iban in _find_ibans(text):
+            spans.setdefault((s, e), {})["iban"] = iban
         for (s, e), values in sorted(spans.items()):
             out.append(Candidate(
                 id=len(out), page=line.page, row=line.row, line=li, start=s, end=e,
@@ -268,6 +296,7 @@ _LABEL_RULES = {
         ("ico", r"\bico?\b|reg(?:istration)? ?no|company id"),
         ("inv", r"faktur|doklad|invoice|cislo"),
     ),
+    "account": (("acc", r"uc(?:et|tu)|iban|bank|konto|account|acct"),),
     "amount": (
         ("vat", r"dph celkem|celkem dph|total (?:vat|tax)|(?:vat|tax) total"),
         ("base", r"zaklad(?: dph)?|bez dph|subtotal|\bnet\b|without (?:vat|tax)"),
@@ -304,6 +333,8 @@ def _has(c: Candidate, kind: str) -> bool:
         return c.date is not None
     if kind == "code":
         return c.code is not None
+    if kind == "account":
+        return c.account is not None or c.iban is not None
     return bool(c.amounts) and c.percent == (kind == "percent")
 
 
@@ -330,7 +361,7 @@ def _labels(cands: list[Candidate], layout: Layout) -> dict[tuple[int, str], str
 
     labels = {}
     for row, cs in by_row.items():
-        for kind in ("date", "amount", "percent", "code"):
+        for kind in ("date", "amount", "percent", "code", "account"):
             prev = None
             for c in sorted((c for c in cs if _has(c, kind)), key=lambda c: c.box[0]):
                 lo = prev.box[2] if prev else float("-inf")
@@ -347,13 +378,21 @@ def _labels(cands: list[Candidate], layout: Layout) -> dict[tuple[int, str], str
 
 # --- fields -> boxes ------------------------------------------------------------
 
-_KINDS = {"supplier_ico": "code", "supplier_dic": "code", "invoice_number": "code",
-          "issue_date": "date", "due_date": "date"}  # the other scalars are amounts
+_KINDS = {"supplier_ico": "code", "supplier_dic": "code", "buyer_ico": "code", "buyer_dic": "code",
+          "invoice_number": "code", "variable_symbol": "code", "supplier_bank_account": "account",
+          "supplier_iban": "account", "issue_date": "date", "taxable_supply_date": "date",
+          "due_date": "date"}  # the other scalars are amounts
 _SPEC = {  # field: (wanted label, avoided labels, +1 = first occurrence / -1 = last)
     "supplier_ico": ("ico", {"dic", "vs", "inv", "other"}, 1),
     "supplier_dic": ("dic", {"ico", "other"}, 1),
+    "buyer_ico": ("ico", {"dic", "vs", "inv", "other"}, 1),
+    "buyer_dic": ("dic", {"ico", "other"}, 1),
     "invoice_number": ("inv", {"vs", "ico", "dic", "other"}, 1),
+    "variable_symbol": ("vs", {"inv", "ico", "dic", "other"}, 1),
+    "supplier_bank_account": ("acc", set(), 1),
+    "supplier_iban": ("acc", set(), 1),
     "issue_date": ("issue", {"duzp", "due"}, 1),
+    "taxable_supply_date": ("duzp", {"issue", "due"}, 1),
     "due_date": ("due", {"issue", "duzp"}, -1),
     "subtotal": ("base", {"vat", "total"}, -1),
     "vat_rate": ("vat", set(), 1),
@@ -368,21 +407,31 @@ def _fmt(v) -> str:
 
 
 def _matches(f: str, v, c: Candidate) -> bool:
-    if f in ("issue_date", "due_date"):
+    kind = _KINDS.get(f, "amount")
+    if kind == "date":
         return c.date == v.isoformat()
-    if f == "supplier_ico":
+    if f.endswith("_ico"):
         return c.code == v
-    if f == "supplier_dic":
+    if f.endswith("_dic"):
         return c.code is not None and c.code.upper() == v
-    if f == "invoice_number":
+    if kind == "code":  # invoice number, variable symbol
         return c.code is not None and _compact(c.code) == _compact(v)
+    if f == "supplier_iban":
+        return c.iban == v
+    if kind == "account":
+        return c.account is not None and account_key(c.account) == account_key(v)
     return _fmt(v) in c.amounts
+
+
+def _name_key(text: str) -> str:
+    """Compacted text for comparing names; separators like "s.r.o.," end a word, not the name."""
+    return re.sub(r"[,;:]+", "", _compact(text))
 
 
 def _name_span(whole: str, line: Line) -> tuple[int, int, int] | None:
     """The longest run of the line's words that reads as part of the compacted item name:
     (first word, last word, matched length). Skips row numbers and codes in front of the name."""
-    words = [_compact(w.t) for w in line.words]
+    words = [_name_key(w.t) for w in line.words]
     best = None
     for i in range(len(words)):
         run = ""
@@ -402,7 +451,7 @@ def _name_block(
     """The name's box: the matched words plus the lines it wraps to (rows right above or below,
     starting within its column, wholly part of the name, with no amounts beside them: that is
     the next item, possibly with the same name). Claims those rows."""
-    whole, main = _compact(name), layout.lines[li]
+    whole, main = _name_key(name), layout.lines[li]
     left, right = main.words[0].b[0], main.words[-1].b[2]
     parts = [(main.row, li, span[0], span[1])]
     for step in (-1, 1):
@@ -410,7 +459,7 @@ def _name_block(
         while r not in claimed:
             nxt = [k for k in rows.get(r, ()) if (line := layout.lines[k]).page == main.page
                    and left - HEIGHT_TOL <= line.words[0].b[0] < right
-                   and len(t := _compact(_line_text(line)[0])) >= 2 and t in whole
+                   and len(t := _name_key(_line_text(line)[0])) >= 2 and t in whole
                    and not any(o != k and o in priced for o in rows[r])]
             if not nxt:
                 break
@@ -444,7 +493,7 @@ def _pick(f: str, matches: list[Candidate], used: set[int], labels: dict[tuple[i
 
 def _locate_items(
     invoice: Invoice, layout: Layout, cands: list[Candidate], used: set[int], out: dict[str, int],
-) -> None:
+) -> set[int]:
     """Items go first: each claims the row that best matches its name and amounts, then the
     row's boxes column by column (the same amount often repeats within the table)."""
     rows: dict[int, list[Candidate]] = defaultdict(list)
@@ -463,7 +512,7 @@ def _locate_items(
     claimed, prev = set(), -1
     for i, item in enumerate(invoice.line_items):
         amounts = [(k, _fmt(v)) for k in _ITEM_AMOUNTS if (v := getattr(item, k)) is not None]
-        whole = _compact(item.name)
+        whole = _name_key(item.name)
         best = None
         for r, cs in rows.items():
             if r in claimed:
@@ -490,6 +539,61 @@ def _locate_items(
             name = next((h for d in (1, -1, 2, -2) if (h := name_in(whole, [r + d], page))), None)
         if name:
             out[f"line_items.{i}.name"] = _name_block(item.name, layout, row_lines, *name, cands, claimed, priced).id
+    return claimed
+
+
+def _locate_breakdown(invoice: Invoice, cands: list[Candidate], used: set[int], out: dict[str, int],
+                      claimed: set[int]) -> None:
+    """Each VAT recap row claims the visual row matching most of its rate, base and VAT (the rate
+    as a percentage scores higher), then the boxes left to right: base before VAT."""
+    rows: dict[int, list[Candidate]] = defaultdict(list)
+    for c in cands:
+        if not c.phrase and c.amounts:
+            rows[c.row].append(c)
+    for i, line in enumerate(invoice.vat_breakdown):
+        wanted = [(k, _fmt(v)) for k in ("rate", "base", "vat") if (v := getattr(line, k)) is not None]
+        best = None
+        for r, cs in rows.items():
+            if r in claimed:
+                continue
+            free = [c for c in cs if c.id not in used]
+            hits = sum(any(v in c.amounts for c in free) for _, v in wanted)
+            percent = any(k == "rate" and c.percent and v in c.amounts for k, v in wanted for c in free)
+            score = 2 * hits + percent
+            if hits >= min(2, len(wanted)) and (best is None or score > best[0]):
+                best = (score, r)
+        if best is None:
+            continue
+        r = best[1]
+        claimed.add(r)
+        for k, v in wanted:
+            cs = [c for c in rows[r] if v in c.amounts and c.id not in used]
+            if cs:
+                c = min(cs, key=lambda c: (k == "rate" and not c.percent, c.box[0]))
+                used.add(c.id)
+                out[f"vat_breakdown.{i}.{k}"] = c.id
+
+
+def _locate_names(invoice: Invoice, layout: Layout, cands: list[Candidate], out: dict[str, int],
+                  claimed: set[int]) -> None:
+    """Party names: the line holding the longest run of the name (the first such line, the
+    letterhead); the buyer skips the supplier's line. Wrapped lines join the box."""
+    row_lines: dict[int, list[int]] = defaultdict(list)
+    for li, line in enumerate(layout.lines):
+        row_lines[line.row].append(li)
+    priced = {c.line for c in cands if c.amounts}
+    taken: set[int] = set()
+    for f in ("supplier_name", "buyer_name"):
+        name = getattr(invoice, f)
+        if not name:
+            continue
+        whole = _name_key(name)
+        hits = [(li, h) for li, line in enumerate(layout.lines) if li not in taken and (h := _name_span(whole, line))]
+        if not hits:
+            continue
+        li, span = max(hits, key=lambda x: (x[1][2], -x[0]))
+        taken.add(li)
+        out[f] = _name_block(name, layout, row_lines, li, span, cands, set(claimed), priced).id
 
 
 def locate_fields(invoice: Invoice, layout: Layout, cands: list[Candidate]) -> dict[str, int]:
@@ -498,7 +602,9 @@ def locate_fields(invoice: Invoice, layout: Layout, cands: list[Candidate]) -> d
     labels = _labels(cands, layout)
     used: set[int] = set()  # a preference, not a ban: subtotal and total may share one box
     out: dict[str, int] = {}
-    _locate_items(invoice, layout, cands, used, out)
+    claimed = _locate_items(invoice, layout, cands, used, out)
+    _locate_breakdown(invoice, cands, used, out, claimed)
+    _locate_names(invoice, layout, cands, out, claimed)
     values = [c for c in cands if not c.phrase]
     for f in _SPEC:  # form order
         v = getattr(invoice, f)
@@ -531,7 +637,8 @@ def payload(layout: Layout, invoice: Invoice | None) -> dict:
             values = {"text": c.text}
         else:
             values = {k: v for k, v in (("date", c.date), ("amount", c.amounts[0] if c.amounts else None),
-                                        ("code", c.code), ("currency", c.currency)) if v is not None}
+                                        ("code", c.code), ("currency", c.currency), ("account", c.account),
+                                        ("iban", c.iban)) if v is not None}
         out = {"id": c.id, "page": c.page, "text": c.text, "values": values,
                "bbox": [round(l / w, 5), round(t / h, 5), round(r / w, 5), round(b / h, 5)]}
         if c.percent:
