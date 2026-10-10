@@ -16,14 +16,14 @@ from functools import lru_cache
 from typing import Any
 
 from .config import settings
-from .schema import ITEM_FIELDS, Invoice
+from .schema import LIST_FIELDS, Invoice
 
 log = logging.getLogger(__name__)
 
 # wrap_openai serializes OpenAI's parsed structured output and pydantic complains; harmless.
 warnings.filterwarnings("ignore", message="Pydantic serializer warnings", category=UserWarning)
 
-SCALAR_FIELDS = tuple(f for f in Invoice.model_fields if f != "line_items")
+SCALAR_FIELDS = tuple(f for f in Invoice.model_fields if f not in LIST_FIELDS)
 
 
 def enabled_for(provider: str) -> bool:
@@ -80,13 +80,15 @@ def compare(llm: Invoice, approved: Invoice) -> tuple[float, list[str]]:
     """Share of fields the reviewer left unchanged, and the names of corrected fields."""
     a, b = llm.model_dump(mode="json"), approved.model_dump(mode="json")
     corrected = [f for f in SCALAR_FIELDS if a[f] != b[f]]
-    items_a, items_b = a["line_items"], b["line_items"]
-    n_items = max(len(items_a), len(items_b))
-    for i in range(n_items):
-        ia = items_a[i] if i < len(items_a) else {}
-        ib = items_b[i] if i < len(items_b) else {}
-        corrected += [f"line_items.{i}.{k}" for k in ITEM_FIELDS if ia.get(k) != ib.get(k)]
-    total = len(SCALAR_FIELDS) + n_items * len(ITEM_FIELDS)
+    total = len(SCALAR_FIELDS)
+    for name, keys in LIST_FIELDS.items():
+        rows_a, rows_b = a[name], b[name]
+        n = max(len(rows_a), len(rows_b))
+        for i in range(n):
+            ra = rows_a[i] if i < len(rows_a) else {}
+            rb = rows_b[i] if i < len(rows_b) else {}
+            corrected += [f"{name}.{i}.{k}" for k in keys if ra.get(k) != rb.get(k)]
+        total += n * len(keys)
     return (total - len(corrected)) / total, corrected
 
 

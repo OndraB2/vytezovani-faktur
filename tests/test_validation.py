@@ -3,8 +3,10 @@ from decimal import Decimal
 
 import pytest
 
-from app.schema import Invoice, InvoiceLLM, LineItemLLM, from_llm, parse_date
-from app.validation import ico_checksum_ok, validate_invoice
+from app.schema import (
+    ExportEnvelope, Invoice, InvoiceLLM, LineItemLLM, account_key, from_llm, parse_account, parse_date, vat_lines,
+)
+from app.validation import account_checksum_ok, iban_checksum_ok, ico_checksum_ok, validate_invoice
 
 
 def fields(issues, level=None):
@@ -255,3 +257,139 @@ def test_rows_checked_against_document_rate():
     rows = [{"name": "A", "quantity": "2", "unit_price": "100", "total": "217"}]
     inv = valid_invoice(vat_rate=Decimal("8.5"), total_amount=Decimal("217"), line_items=rows)
     assert "line_items.0.total" not in fields(validate_invoice(inv))
+
+
+# --- payment details, buyer, DUZP ------------------------------------------------
+
+def test_new_fields_are_normalized():
+    inv = valid_invoice(
+        supplier_bank_account=" 168067890 / 0300 ", supplier_iban="cz78 0800 0000 0056 1451 1111",
+        variable_symbol="2501 91403", buyer_ico=" 2708 2440", supplier_name="  ŠIMEK   proficentrum s.r.o. ",
+    )
+    assert inv.supplier_bank_account == "168067890/0300"
+    assert inv.supplier_iban == "CZ7808000000005614511111"
+    assert inv.variable_symbol == "250191403"
+    assert inv.buyer_ico == "27082440"
+    assert inv.supplier_name == "ŠIMEK proficentrum s.r.o."
+
+
+@pytest.mark.parametrize("prefix,number,ok", [
+    (None, "168067890", True),
+    ("19", "2000145399", True),
+    (None, "1234", False),
+    ("18", "2000145399", False),
+])
+def test_account_checksum(prefix, number, ok):
+    assert account_checksum_ok(prefix, number) is ok
+
+
+def test_parse_account_and_iban():
+    assert str(parse_account("19 - 2000145399 / 0800")) == "19-2000145399/0800"
+    acc = parse_account("CZ7808000000005614511111")
+    assert (acc.prefix, acc.number, acc.bank_code) == (None, "5614511111", "0800")
+    assert account_key("CZ7808000000005614511111") == account_key("000000-5614511111/0800")
+    assert parse_account("SK3112000000198742637541") is None
+    assert iban_checksum_ok("CZ6508000000192000145399") and not iban_checksum_ok("CZ6508000000192000145398")
+
+
+def test_payment_checks():
+    ok = valid_invoice(supplier_bank_account="19-2000145399/0800", supplier_iban="CZ6508000000192000145399",
+                       variable_symbol="2025001")
+    assert not validate_invoice(ok)
+    bad = valid_invoice(supplier_bank_account="1234/2010", supplier_iban="CZ6508000000192000145398",
+                        variable_symbol="FV-2025-1")
+    assert fields(validate_invoice(bad), "warning") == {"supplier_bank_account", "supplier_iban", "variable_symbol"}
+    assert fields(validate_invoice(valid_invoice(supplier_bank_account="účet 123"))) == {"supplier_bank_account"}
+    mismatch = valid_invoice(supplier_bank_account="168067890/0300", supplier_iban="CZ6508000000192000145399")
+    assert [i.message for i in validate_invoice(mismatch)] == ["IBAN neodpovídá číslu účtu"]
+
+
+def test_buyer_checks_are_warnings():
+    issues = validate_invoice(valid_invoice(buyer_ico="12345678", buyer_dic="CZ1"))
+    assert fields(issues, "warning") == {"buyer_ico", "buyer_dic"} and not fields(issues, "error")
+    same = validate_invoice(valid_invoice(buyer_ico="12345679"))
+    assert [i.message for i in same] == ["IČO odběratele je stejné jako dodavatele"]
+    assert not validate_invoice(valid_invoice(buyer_ico="27082440", buyer_dic="CZ27082440"))
+
+
+def test_duzp_far_from_issue_date():
+    assert not validate_invoice(valid_invoice(taxable_supply_date=date(2025, 2, 28)))
+    assert fields(validate_invoice(valid_invoice(taxable_supply_date=date(2024, 3, 1)))) == {"taxable_supply_date"}
+
+
+# --- VAT recap --------------------------------------------------------------------
+
+def multi_rate(**overrides) -> Invoice:
+    """21 % + 12 % with net rows: 1000 + 210 VAT and 500 + 60 VAT."""
+    data = dict(
+        subtotal="1500", vat_amount="270", total_amount="1770",
+        vat_breakdown=[{"rate": "21", "base": "1000", "vat": "210"}, {"rate": "12", "base": "500", "vat": "60"}],
+        line_items=[
+            {"name": "Licence", "quantity": "1", "unit_price": "1000", "vat_rate": "21", "total": "1000"},
+            {"name": "Kniha", "quantity": "2", "unit_price": "250", "vat_rate": "12", "total": "500"},
+        ],
+    )
+    data.update(overrides)
+    return valid_invoice(**data)
+
+
+def test_consistent_multi_rate_invoice():
+    assert not validate_invoice(multi_rate())
+
+
+def test_multi_rate_without_row_rates_matches_total():
+    inv = multi_rate(line_items=[{"name": "A", "quantity": "1", "unit_price": "1000", "total": "1000"},
+                                 {"name": "B", "quantity": "1", "unit_price": "500", "total": "500"}])
+    assert not validate_invoice(inv)
+
+
+def test_recap_row_vat_mismatch():
+    inv = multi_rate(vat_breakdown=[{"rate": "21", "base": "1000", "vat": "200"}, {"rate": "12", "base": "500", "vat": "60"}],
+                     vat_amount="260", total_amount="1760")
+    assert "vat_breakdown.0.vat" in fields(validate_invoice(inv))
+
+
+def test_recap_against_summary():
+    issues = validate_invoice(multi_rate(subtotal="1600"))
+    assert {"subtotal"} <= fields(issues)
+    assert any("rekapitulace" in i.message for i in issues if i.field == "subtotal")
+
+
+def test_single_rate_with_two_recap_rates():
+    issues = validate_invoice(multi_rate(vat_rate="21"))
+    assert [i.message for i in issues if i.field == "vat_rate"] == ["Doklad má více sazeb DPH — sazbu nechte prázdnou"]
+
+
+def test_item_rate_missing_from_recap_and_rate_sums():
+    inv = multi_rate(line_items=[
+        {"name": "Licence", "quantity": "1", "unit_price": "1000", "vat_rate": "21", "total": "1000"},
+        {"name": "Kniha", "quantity": "2", "unit_price": "250", "vat_rate": "15", "total": "500"},
+    ])
+    f = fields(validate_invoice(inv))
+    assert "line_items.1.vat_rate" in f and "vat_breakdown.1.base" in f
+
+
+def test_recap_duplicate_and_missing_rate():
+    inv = multi_rate(vat_breakdown=[{"rate": "21", "base": "1000", "vat": "210"}, {"rate": "21", "base": "500", "vat": "105"},
+                                    {"base": "0", "vat": "0"}])
+    f = fields(validate_invoice(inv))
+    assert {"vat_breakdown.1.rate", "vat_breakdown.2.rate"} <= f
+
+
+def test_vat_lines_synthesized_from_summary():
+    assert vat_lines(valid_invoice()) == []
+    one = vat_lines(valid_invoice(vat_rate="21", subtotal="1000", vat_amount="210"))
+    assert [(r.rate, r.base, r.vat) for r in one] == [(Decimal(21), Decimal(1000), Decimal(210))]
+    assert len(vat_lines(multi_rate())) == 2
+
+
+def test_old_documents_still_load():
+    old = '{"supplier_ico": "12345679", "invoice_number": "1", "issue_date": "2025-03-01", ' \
+          '"total_amount": "1210", "currency": "CZK", "line_items": []}'
+    inv = Invoice.model_validate_json(old)
+    assert inv.vat_breakdown == [] and inv.taxable_supply_date is None
+    env = ExportEnvelope.model_validate({"schema_version": "1.0", "document_id": "x", "source_filename": "a.pdf",
+                                         "approved_at": "2025-03-05T10:12:00Z", "extraction": None, "invoice": {}})
+    assert env.schema_version == "1.0" and env.supplier_check is None
+    assert ExportEnvelope(document_id="x", source_filename="a.pdf", approved_at="2025-03-05T10:12:00Z",
+                          extraction=None, invoice=inv).schema_version == "1.1"
