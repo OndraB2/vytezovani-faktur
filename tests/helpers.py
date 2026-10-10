@@ -1,0 +1,72 @@
+"""Shared test helpers (tests/ is not a package, so they are imported as `helpers`)."""
+
+import threading
+from datetime import date
+from decimal import Decimal
+
+from app import storage
+from app.config import settings
+from app.schema import ExtractionInfo, Invoice
+
+PDF = b"%PDF-1.4\n%fake\n"
+
+
+def sample_invoice(**overrides) -> Invoice:
+    data = dict(
+        supplier_ico="12345679",
+        supplier_dic="CZ12345679",
+        invoice_number="FV-2025-0042",
+        issue_date=date(2025, 3, 3),
+        due_date=date(2025, 3, 17),
+        subtotal=Decimal("1000"),
+        vat_rate=Decimal("21"),
+        vat_amount=Decimal("210"),
+        total_amount=Decimal("1210"),
+        currency="CZK",
+        line_items=[{"name": "Služba", "quantity": "2", "unit_price": "500", "total": "1000"}],
+    )
+    data.update(overrides)
+    return Invoice.model_validate(data)
+
+
+class FakeProcessing:
+    """Stands in for OCR + LLM: writes a fixed draft. `gate` lets a test hold the worker."""
+
+    def __init__(self):
+        self.gate = threading.Event()
+        self.gate.set()
+        self.done = threading.Event()
+        self.calls: list[str] = []
+        self.invoice = sample_invoice()
+
+    def __call__(self, doc_id: str, provider: str) -> None:
+        storage.update_meta(doc_id, status="processing")
+        self.gate.wait(10)
+        self.calls.append(doc_id)
+        storage.save_markdown(doc_id, "Faktura FV-2025-0042")
+        storage.save_llm_output(doc_id, self.invoice)
+        storage.save_draft(doc_id, self.invoice)
+        storage.update_meta(doc_id, status="parsed", pending_provider=None,
+                            extraction=ExtractionInfo(provider=provider, model="fake"))
+        self.done.set()
+
+
+def seed_doc(status: str = "parsed", invoice: Invoice | None = None, filename: str = "faktura.pdf") -> str:
+    meta = storage.create(filename, "pdf", PDF)
+    inv = invoice or sample_invoice()
+    storage.save_llm_output(meta.id, inv)
+    storage.save_draft(meta.id, inv)
+    storage.update_meta(meta.id, status=status, extraction=ExtractionInfo(provider="ollama", model="fake"))
+    return meta.id
+
+
+def wait_status(client, doc_id: str, status: str, timeout: float = 5) -> dict:
+    import time
+
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        doc = client.get(f"/api/documents/{doc_id}").json()
+        if doc["meta"]["status"] == status:
+            return doc
+        time.sleep(0.02)
+    raise AssertionError(f"{doc_id} did not reach {status}: {doc['meta']['status']}")

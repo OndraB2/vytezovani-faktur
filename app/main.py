@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 from . import layout, storage, tracing
 from .config import BASE_DIR, settings
 from .extraction import extract_document
+from .jobs import ProcessingQueue
 from .llm import ExtractionError, extract_invoice
 from .schema import ExportEnvelope, Invoice
 from .validation import Issue, validate_invoice
@@ -19,15 +20,27 @@ from .validation import Issue, validate_invoice
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("invoices")
 
+# The handler is looked up at call time, so tests can replace process_document.
+processing_queue = ProcessingQueue(lambda doc_id, provider: process_document(doc_id, provider), storage.exists)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Background jobs don't survive a restart — don't leave documents stuck.
-    for meta in storage.list_all():
+    # The queue lives in memory. A job that was running is lost; waiting local jobs are re-queued,
+    # cloud ones are not — the consent was given for that run, not for a silent resend.
+    for meta in sorted(storage.list_all(), key=lambda m: m.created_at):
         if meta.status == "processing":
-            meta.status, meta.error = "failed", "Zpracování přerušeno restartem serveru"
-            storage.save_meta(meta)
+            storage.update_meta(meta.id, status="failed", error="Zpracování přerušeno restartem serveru")
+        elif meta.status in ("queued", "uploaded"):
+            if meta.pending_provider == "ollama":
+                processing_queue.enqueue(meta.id, "ollama")
+            else:
+                storage.update_meta(meta.id, status="failed",
+                                    error="Zpracování přerušeno restartem serveru — spusťte vytěžení znovu")
+    processing_queue.start()
     yield
+    processing_queue.stop()
 
 
 app = FastAPI(title="Vytěžování faktur", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
@@ -60,6 +73,16 @@ def _get_meta(doc_id: str) -> storage.DocumentMeta:
     return storage.load_meta(doc_id)
 
 
+def _not_busy(meta: storage.DocumentMeta) -> None:
+    if meta.status in storage.BUSY:
+        raise HTTPException(409, "Dokument čeká na zpracování nebo se právě zpracovává")
+
+
+def _queue(doc_id: str, provider: str) -> int:
+    storage.update_meta(doc_id, status="queued", error=None, pending_provider=provider)
+    return processing_queue.enqueue(doc_id, provider)
+
+
 def _check_provider(provider: str, cloud_consent: bool) -> None:
     cloud = {"openai": settings.openai_enabled, "groq": settings.groq_enabled}
     if provider in cloud:
@@ -89,9 +112,7 @@ def _layout_payload(doc_id: str, invoice: Invoice | None) -> dict | None:
 
 
 def process_document(doc_id: str, provider: str) -> None:
-    meta = storage.load_meta(doc_id)
-    meta.status, meta.error = "processing", None
-    storage.save_meta(meta)
+    meta = storage.update_meta(doc_id, status="processing", error=None)
     try:
         md = storage.load_markdown(doc_id)
         # Documents processed before word positions were kept get them on re-extraction.
@@ -109,13 +130,13 @@ def process_document(doc_id: str, provider: str) -> None:
         storage.save_confidence(doc_id, confidence)
         storage.save_llm_output(doc_id, invoice)
         storage.save_draft(doc_id, invoice)
-        meta.status, meta.extraction, meta.langsmith_run_id = "parsed", info, run_id
+        result = {"status": "parsed", "extraction": info, "langsmith_run_id": run_id}
     except ExtractionError as e:
-        meta.status, meta.error = "failed", str(e)
+        result = {"status": "failed", "error": str(e)}
     except Exception as e:  # noqa: BLE001 — surface any pipeline failure to the UI
         log.exception("doc %s: processing failed", doc_id)
-        meta.status, meta.error = "failed", f"Zpracování selhalo: {type(e).__name__}: {e}"
-    storage.save_meta(meta)
+        result = {"status": "failed", "error": f"Zpracování selhalo: {type(e).__name__}: {e}"}
+    meta = storage.update_meta(doc_id, pending_provider=None, **result)
     log.info("doc %s: %s", doc_id, meta.status)
 
 
@@ -137,12 +158,12 @@ def get_config():
 
 @app.get("/api/documents")
 def list_documents():
-    return [m.model_dump(mode="json") for m in storage.list_all()]
+    queue = processing_queue.snapshot()
+    return [{**m.model_dump(mode="json"), "queue_position": queue.get(m.id)} for m in storage.list_all()]
 
 
 @app.post("/api/documents", status_code=201)
 async def upload_document(
-    background: BackgroundTasks,
     file: UploadFile = File(...),
     provider: str = Form("ollama"),
     cloud_consent: bool = Form(False),
@@ -161,8 +182,8 @@ async def upload_document(
 
     meta = storage.create(file.filename or f"faktura.{ext}", ext, content)
     log.info("doc %s: uploaded (%s, %d B)", meta.id, ext, len(content))
-    background.add_task(process_document, meta.id, provider)
-    return meta.model_dump(mode="json")
+    position = _queue(meta.id, provider)
+    return {**storage.load_meta(meta.id).model_dump(mode="json"), "queue_position": position}
 
 
 class ExtractRequest(BaseModel):
@@ -171,13 +192,10 @@ class ExtractRequest(BaseModel):
 
 
 @app.post("/api/documents/{doc_id}/extract", status_code=202)
-def reextract(doc_id: str, req: ExtractRequest, background: BackgroundTasks):
-    meta = _get_meta(doc_id)
-    if meta.status == "processing":
-        raise HTTPException(409, "Dokument se právě zpracovává")
+def reextract(doc_id: str, req: ExtractRequest):
+    _not_busy(_get_meta(doc_id))
     _check_provider(req.provider, req.cloud_consent)
-    background.add_task(process_document, doc_id, req.provider)
-    return {"status": "processing"}
+    return {"status": "queued", "queue_position": _queue(doc_id, req.provider)}
 
 
 @app.get("/api/documents/{doc_id}")
@@ -186,10 +204,11 @@ def get_document(doc_id: str):
     draft = storage.load_draft(doc_id)
     approved = None
     if meta.status == "approved":
-        approved = ExportEnvelope.model_validate_json(storage.approved_path(doc_id).read_text("utf-8"))
+        approved = storage.load_approved(doc_id)
         draft = approved.invoice
     return {
         "meta": meta.model_dump(mode="json"),
+        "queue_position": processing_queue.position(doc_id),
         "invoice": draft.model_dump(mode="json") if draft else None,
         "issues": [i.model_dump() for i in validate_invoice(draft)] if draft else [],
         "markdown": storage.load_markdown(doc_id),
@@ -218,6 +237,7 @@ def save_draft(doc_id: str, data: dict[str, Any]):
     meta = _get_meta(doc_id)
     if meta.status == "approved":
         raise HTTPException(409, "Dokument je již schválen")
+    _not_busy(meta)
     try:
         inv = Invoice.model_validate(data)
     except ValidationError as e:
@@ -229,8 +249,7 @@ def save_draft(doc_id: str, data: dict[str, Any]):
 @app.post("/api/documents/{doc_id}/approve")
 def approve(doc_id: str, data: dict[str, Any], background: BackgroundTasks):
     meta = _get_meta(doc_id)
-    if meta.status == "processing":
-        raise HTTPException(409, "Dokument se právě zpracovává")
+    _not_busy(meta)
     try:
         inv = Invoice.model_validate(data)
     except ValidationError as e:
@@ -244,8 +263,7 @@ def approve(doc_id: str, data: dict[str, Any], background: BackgroundTasks):
     )
     storage.save_draft(doc_id, inv)
     storage.save_approved(env)
-    meta.status = "approved"
-    storage.save_meta(meta)
+    meta = storage.update_meta(doc_id, status="approved")
     log.info("doc %s: approved", doc_id)
     llm_output = storage.load_llm_output(doc_id)
     if meta.langsmith_run_id and llm_output:
@@ -259,8 +277,7 @@ def reopen(doc_id: str):
     meta = _get_meta(doc_id)
     if meta.status != "approved":
         raise HTTPException(409, "Dokument není schválen")
-    meta.status = "parsed"
-    storage.save_meta(meta)
+    storage.update_meta(doc_id, status="parsed")
     return {"ok": True}
 
 
@@ -304,7 +321,8 @@ def export(doc_id: str):
 @app.delete("/api/documents/{doc_id}", status_code=204)
 def delete_document(doc_id: str):
     meta = _get_meta(doc_id)
-    if meta.status == "processing":
+    # A waiting job is dropped; a running one would write into the deleted folder.
+    if meta.status in storage.BUSY and not processing_queue.cancel(doc_id) and processing_queue.position(doc_id) is not None:
         raise HTTPException(409, "Dokument se právě zpracovává")
     storage.delete(doc_id)
     log.info("doc %s: deleted", doc_id)

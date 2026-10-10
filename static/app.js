@@ -7,9 +7,10 @@ const FIELDS = [
 ];
 const NUM_FIELDS = new Set(["subtotal", "vat_amount", "total_amount", "quantity", "unit_price", "vat_rate", "total"]);
 const STATUS_LABELS = {
-  uploaded: "Nahráno", processing: "Zpracovává se…", parsed: "Čeká na kontrolu",
+  uploaded: "Nahráno", queued: "Ve frontě", processing: "Zpracovává se…", parsed: "Čeká na kontrolu",
   approved: "Schváleno", failed: "Chyba zpracování",
 };
+const isBusy = (status) => ["uploaded", "queued", "processing"].includes(status);
 
 const state = {
   config: null, docId: null, doc: null, pollTimer: null, validateTimer: null,
@@ -105,7 +106,7 @@ async function openDoc(id, { reloadPreview = true } = {}) {
   renderPreview(doc, reloadPreview);
   renderDoc(doc);
 
-  if (doc.meta.status === "processing" || doc.meta.status === "uploaded") {
+  if (isBusy(doc.meta.status)) {
     state.pollTimer = setTimeout(() => openDoc(id, { reloadPreview: false }), 1500);
   } else {
     refreshList();
@@ -181,8 +182,11 @@ function renderDoc(doc) {
   st.textContent = label;
   st.className = "status " + meta.status;
 
-  const processing = meta.status === "processing" || meta.status === "uploaded";
+  const processing = isBusy(meta.status);
   $("#processing").hidden = !processing;
+  $("#processing-text").textContent = doc.queue_position
+    ? `Ve frontě — ${doc.queue_position}. na řadě`
+    : "Probíhá rozpoznání textu a vytěžování dat…";
   $("#btn-reextract").disabled = processing;
   $("#btn-delete").disabled = processing;
 

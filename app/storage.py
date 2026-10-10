@@ -1,6 +1,7 @@
 """Local filesystem storage: data/<uuid>/{original.*, meta.json, extracted.md, layout.json, page-N.webp, draft.json, approved.json}."""
 
 import shutil
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,7 +14,11 @@ from .confidence import ConfidenceReport, OcrQuality
 from .layout import Layout
 from .schema import ExtractionInfo, ExportEnvelope, Invoice
 
-Status = Literal["uploaded", "processing", "parsed", "approved", "failed"]
+Status = Literal["uploaded", "queued", "processing", "parsed", "approved", "failed"]
+BUSY = ("uploaded", "queued", "processing")
+
+# The processing worker and request threads both change meta.json; changes go through update_meta.
+_meta_lock = threading.RLock()
 
 
 class DocumentMeta(BaseModel):
@@ -24,6 +29,8 @@ class DocumentMeta(BaseModel):
     error: str | None = None
     extraction: ExtractionInfo | None = None
     langsmith_run_id: str | None = None
+    pending_provider: str | None = None  # provider of the queued job, to re-queue it after a restart
+    exports: dict[str, datetime] = {}  # format -> last successful download
     created_at: datetime
 
 
@@ -34,7 +41,8 @@ def _dir(doc_id: str) -> Path:
 
 
 def _write_json(path: Path, data: str) -> None:
-    tmp = path.with_suffix(".tmp")
+    # Unique temp name: a fixed one would collide when two threads write the same file.
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     tmp.write_text(data, encoding="utf-8")
     tmp.replace(path)
 
@@ -65,6 +73,14 @@ def load_meta(doc_id: str) -> DocumentMeta:
 
 def save_meta(meta: DocumentMeta) -> None:
     _write_json(_dir(meta.id) / "meta.json", meta.model_dump_json(indent=2))
+
+
+def update_meta(doc_id: str, **changes) -> DocumentMeta:
+    """Load, change and save meta.json in one step, so writers don't overwrite each other's changes."""
+    with _meta_lock:
+        meta = load_meta(doc_id).model_copy(update=changes)
+        save_meta(meta)
+        return meta
 
 
 def original_path(meta: DocumentMeta) -> Path:
@@ -147,6 +163,11 @@ def save_approved(env: ExportEnvelope) -> None:
 
 def approved_path(doc_id: str) -> Path:
     return _dir(doc_id) / "approved.json"
+
+
+def load_approved(doc_id: str) -> ExportEnvelope | None:
+    p = approved_path(doc_id)
+    return ExportEnvelope.model_validate_json(p.read_text("utf-8")) if p.is_file() else None
 
 
 def list_all() -> list[DocumentMeta]:
