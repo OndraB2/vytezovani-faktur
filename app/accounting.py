@@ -16,7 +16,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from . import registry
 from .config import settings
-from .schema import CzAccount, ExportEnvelope, Invoice, parse_account
+from .schema import CzAccount, ExportEnvelope, Invoice, LineItem, is_rounding, parse_account
 from .validation import EU_VAT_RATES, Issue
 
 log = logging.getLogger(__name__)
@@ -225,6 +225,11 @@ def own_company() -> Party | None:
 
 # --- VAT recap and lines ----------------------------------------------------------------
 
+def _items(inv: Invoice) -> list[LineItem]:
+    """Priced items; a rounding row is not one — the rounding comes from the total."""
+    return [li for li in inv.line_items if li.total is not None and not is_rounding(li)]
+
+
 def _snap_rate(base: Decimal, vat: Decimal, tax_date: date, domestic: bool) -> Decimal | None:
     rates = (czech_rates(tax_date) if domestic else None) or EU_VAT_RATES
     fits = [r for r in rates if abs(base * r / 100 - vat) <= TOLERANCE]
@@ -244,7 +249,7 @@ def _recap(inv: Invoice, tax_date: date, domestic: bool, warn) -> list[VatRow]:
         return [VatRow(inv.vat_rate, money(base), money(vat if vat is not None else base * inv.vat_rate / 100))]
     if base is not None and vat is not None and (rate := _snap_rate(base, vat, tax_date, domestic)) is not None:
         return [VatRow(rate, money(base), money(vat))]
-    items = [li for li in inv.line_items if li.total is not None]
+    items = _items(inv)
     if items and all(li.vat_rate is not None for li in items):
         by_rate: dict[Decimal, Decimal] = {}
         for li in items:
@@ -271,7 +276,7 @@ def _unit(total: Decimal, quantity: Decimal, stated: Decimal | None) -> Decimal:
 
 def _lines(inv: Invoice, recap: list[VatRow], warn) -> tuple[list[Line], bool]:
     rates = {r.rate for r in recap}
-    items = [li for li in inv.line_items if li.total is not None]
+    items = _items(inv)
     single = next(iter(rates)) if len(rates) == 1 else None
     if items and all(li.vat_rate is not None or single is not None for li in items):
         rate_of = {id(li): li.vat_rate if li.vat_rate is not None else single for li in items}

@@ -98,6 +98,14 @@ def test_rounding_and_fallbacks():
     assert {w.field for w in v.warnings} == {"taxable_supply_date", "due_date"}
 
 
+def test_rounding_row_is_not_an_item():
+    v = view(vat_breakdown=[{"rate": "21", "base": "499", "vat": "104.79"}], subtotal=None, vat_amount=None,
+             total_amount="604", line_items=[{"name": "Webhosting", "unit_price": "499", "vat_rate": "21",
+                                              "total": "603.79"}, {"name": "Zaokrouhlení", "total": "0.21"}])
+    assert v.items_exported and [(li.name, li.net, li.vat) for li in v.lines] == [("Webhosting", 499, Decimal("104.79"))]
+    assert v.rounding == Decimal("0.21")
+
+
 def test_missing_required_data_blocks_export():
     with pytest.raises(ExportError) as e:
         view(invoice_number=None, total_amount=None)

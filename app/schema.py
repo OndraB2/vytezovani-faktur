@@ -167,6 +167,16 @@ def vat_lines(inv: "Invoice") -> list[VatLine]:
     return []
 
 
+# "Zaokrouhlení", "Zaokrúhlenie", "Haléřové vyrovnání", "Rounding", "Rundung"
+_ROUNDING_RE = re.compile(r"(?i)^\W*(?:zaokr|hal[eé][řr]ov[eé]\s+vyrovn|(?:cash\s+)?rounding|rundung)")
+
+
+def is_rounding(li: LineItem) -> bool:
+    """A rounding row printed in the items table: it rounds the total, it is not a supply."""
+    return bool(_ROUNDING_RE.match(li.name)) and li.total is not None and abs(li.total) < 1 \
+        and li.quantity in (None, 1) and li.unit_price in (None, li.total)
+
+
 # --- LLM-facing schema -------------------------------------------------------
 
 class LineItemLLM(BaseModel):

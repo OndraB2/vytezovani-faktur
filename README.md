@@ -22,7 +22,7 @@ Vytěžovaná pole:
 - **částky** – základ, sazba DPH, DPH, celkem k úhradě, měna, rekapitulace DPH po sazbách;
 - **řádkové položky** – název, počet, jednotková cena, sazba DPH, celkem.
 
-Nová pole jsou ve schématu LLM až za položkami a prompt se nezměnil, takže se přesnost starších polí nezhoršila (ověřeno `scripts/benchmark_models.py`). Po modelu běží deterministické úpravy: číslo účtu se očistí od názvu banky, sazba zadaná jako zlomek se převede na procenta, základ omylem včetně DPH se opraví a chybějící VS se doplní z čísla faktury, pokud ho dokument uvádí.
+Nová pole jsou ve schématu LLM až za položkami a prompt se nezměnil, takže se přesnost starších polí nezhoršila (ověřeno `scripts/benchmark_models.py`). Po modelu běží deterministické úpravy: číslo účtu se očistí od názvu banky, sazba zadaná jako zlomek se převede na procenta, základ omylem včetně DPH se opraví, řádek „Zaokrouhlení“ na konci položek se vyřadí (zaokrouhlení export dopočítá z celkové částky) a chybějící VS se doplní z čísla faktury, pokud ho dokument uvádí.
 
 ## Instalace
 

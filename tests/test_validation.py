@@ -7,7 +7,9 @@ from app.schema import (
     ExportEnvelope, Invoice, InvoiceLLM, LineItemLLM, account_key, from_llm, parse_account, parse_date, vat_lines,
 )
 from app.validation import account_checksum_ok, iban_checksum_ok, ico_checksum_ok, validate_invoice
-from app.llm import clean_vat_breakdown, fill_document_vat_rate, fill_variable_symbol, swap_parties
+from app.llm import (
+    clean_vat_breakdown, drop_rounding_items, fill_document_vat_rate, fill_variable_symbol, swap_parties,
+)
 from helpers import llm_invoice
 
 
@@ -424,6 +426,22 @@ def test_clean_vat_breakdown():
     total_row = valid_invoice(vat_breakdown=[{"rate": "21", "base": "1000", "vat": "210"},
                                              {"rate": "12", "base": "500", "vat": "60"}, {"base": "1500", "vat": "270"}])
     assert len(clean_vat_breakdown(total_row).vat_breakdown) == 2
+
+
+def test_trailing_rounding_row_dropped():
+    item = {"name": "Webhosting Premium", "unit_price": "499", "vat_rate": "21", "total": "603.79"}
+    inv = valid_invoice(total_amount="604", line_items=[item, {"name": "Zaokrouhlení", "total": "0.21"}])
+    assert [li.name for li in drop_rounding_items(inv).line_items] == ["Webhosting Premium"]
+    for row in ({"name": "Haléřové vyrovnání", "quantity": "1", "unit_price": "-0.4", "total": "-0.4"},
+                {"name": "Rounding", "total": "0.5"}):
+        assert len(drop_rounding_items(valid_invoice(line_items=[item, row])).line_items) == 1
+    kept = (
+        [item, {"name": "Zaokrouhlení", "total": "5"}],  # not under a crown
+        [item, {"name": "Zaokrouhlovací nůž", "quantity": "2", "unit_price": "0.3", "total": "0.6"}],
+        [{"name": "Zaokrouhlení", "total": "0.21"}, item],  # not trailing: confidence maps by index
+    )
+    for rows in kept:
+        assert len(drop_rounding_items(valid_invoice(line_items=rows)).line_items) == 2
 
 
 def test_document_rate_from_recap():

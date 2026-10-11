@@ -7,6 +7,7 @@ words keep their positions, so the review UI can show where a value was read.
 """
 
 import logging
+import os
 import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -19,12 +20,16 @@ from .layout import Box, Layout, build_layout, split_words
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
 
+# OCR of a large photo needs ~0.9 GB in one piece, which a fragmented 4 GB GPU lacks even with enough
+# memory reserved but free. PyTorch reads this when CUDA starts, i.e. at the first conversion.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 PAGE_IMAGE_SCALE = 2.0  # 144 dpi page previews for PDFs
 PAGE_IMAGE_MAX_PX = 2000
 
 
-@lru_cache(maxsize=1)
-def _converter():
+@lru_cache(maxsize=2)
+def _converter(device: str):
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.accelerator_options import AcceleratorOptions
     from docling.datamodel.pipeline_options import EasyOcrOptions, PdfPipelineOptions
@@ -42,7 +47,7 @@ def _converter():
         ocr_options=EasyOcrOptions(
             lang=settings.ocr_languages, confidence_threshold=settings.ocr_confidence_threshold
         ),
-        accelerator_options=AcceleratorOptions(device=settings.docling_device),
+        accelerator_options=AcceleratorOptions(device=device),
         generate_parsed_pages=True,  # keep the text cells with their boxes
         generate_page_images=True,
         images_scale=PAGE_IMAGE_SCALE,
@@ -53,6 +58,26 @@ def _converter():
             InputFormat.IMAGE: ImageFormatOption(pipeline_options=opts),
         }
     )
+
+
+def _gpu_out_of_memory(messages) -> bool:
+    return any("CUDA out of memory" in m for m in messages)
+
+
+def _convert(path: Path):
+    """Convert on the configured device, again on CPU when the GPU runs out of memory. Docling reports
+    a page that failed in a multi-page PDF only among the errors of a partial success."""
+    from docling.exceptions import ConversionError
+
+    try:
+        result = _converter(settings.docling_device).convert(str(path))
+        if not _gpu_out_of_memory(e.error_message for e in result.errors):
+            return result
+    except ConversionError as e:
+        if not _gpu_out_of_memory([str(e)]):
+            raise
+    log.warning("GPU out of memory converting %s; converting on CPU", path.name)
+    return _converter("cpu").convert(str(path))
 
 
 @dataclass
@@ -111,7 +136,7 @@ def extract_document(path: Path) -> Extracted:
     """Markdown and Docling's quality report, plus word positions and page previews when available."""
     # Docling models are not guaranteed thread-safe; serialize conversions.
     with _lock:
-        result = _converter().convert(str(path))
+        result = _convert(path)
     ex = Extracted(result.document.export_to_markdown(), ocr_quality(getattr(result, "confidence", None)))
     try:
         # Keyed by page_no: Docling leaves failed pages out of result.pages.

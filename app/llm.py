@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from . import tracing
 from .confidence import ConfidenceReport, OcrQuality, build_report, model_probabilities
 from .config import settings
-from .schema import SCHEMA_VERSION, ExtractionInfo, Invoice, InvoiceLLM, VatLine, from_llm
+from .schema import SCHEMA_VERSION, ExtractionInfo, Invoice, InvoiceLLM, VatLine, from_llm, is_rounding
 
 log = logging.getLogger(__name__)
 
@@ -225,6 +225,17 @@ def clean_vat_breakdown(invoice: Invoice) -> Invoice:
     return invoice.model_copy(update={"vat_breakdown": rows})
 
 
+def drop_rounding_items(invoice: Invoice) -> Invoice:
+    """A "Zaokrouhlení" row under the items rounds the total; as an item it would be exported with
+    VAT on top of the rounding. Only trailing rows go: confidence maps values to items by index."""
+    items = list(invoice.line_items)
+    while items and is_rounding(items[-1]):
+        items.pop()
+    if len(items) == len(invoice.line_items):
+        return invoice
+    return invoice.model_copy(update={"line_items": items})
+
+
 def fill_document_vat_rate(invoice: Invoice, markdown: str) -> Invoice:
     """Set the invoice-level VAT rate when the model left it empty.
 
@@ -285,7 +296,7 @@ def swap_parties(invoice: Invoice) -> Invoice:
 
 def postprocess(invoice: Invoice, markdown: str) -> Invoice:
     """Deterministic fixes after the model, kept out of the prompt (wording there hurt dates)."""
-    invoice = clean_vat_breakdown(swap_parties(invoice))
+    invoice = drop_rounding_items(clean_vat_breakdown(swap_parties(invoice)))
     return fill_variable_symbol(fill_document_vat_rate(invoice, markdown), markdown)
 
 
