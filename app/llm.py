@@ -122,7 +122,7 @@ class OpenAIProvider:
         from openai import OpenAI
 
         # The wrapper only records when a tracing context is enabled.
-        self.client = wrap_openai(OpenAI(api_key=settings.openai_api_key))
+        self.client = wrap_openai(OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url))
         self.model = model or settings.openai_model
 
     def _parse(self, markdown: str, logprobs: bool):
@@ -332,9 +332,9 @@ def complete_item_names(invoice: Invoice, markdown: str) -> Invoice:
 _PARTY_FIELDS = ("name", "ico", "dic")
 
 
-def swap_parties(invoice: Invoice) -> Invoice:
-    """A received invoice is addressed to us: when the model took our company for the supplier, swap."""
-    own = settings.own_ico
+def swap_parties(invoice: Invoice, own: str | None) -> Invoice:
+    """A received invoice is addressed to the client company (IČO `own`): when the model took it for
+    the supplier, swap."""
     if not own or invoice.supplier_ico != own or not invoice.buyer_ico or invoice.buyer_ico == own:
         return invoice
     update = {}
@@ -343,16 +343,18 @@ def swap_parties(invoice: Invoice) -> Invoice:
     return invoice.model_copy(update=update)
 
 
-def postprocess(invoice: Invoice, markdown: str) -> Invoice:
+def postprocess(invoice: Invoice, markdown: str, own_ico: str | None = None) -> Invoice:
     """Deterministic fixes after the model, kept out of the prompt (wording there hurt dates)."""
-    invoice = complete_item_names(drop_rounding_items(clean_vat_breakdown(swap_parties(invoice))), markdown)
+    invoice = clean_vat_breakdown(swap_parties(invoice, own_ico))
+    invoice = complete_item_names(drop_rounding_items(invoice), markdown)
     return fill_variable_symbol(fill_document_vat_rate(invoice, markdown), markdown)
 
 
 @traceable(name="extract_invoice", run_type="chain")
-def _traced_extract(p, markdown: str, ocr: OcrQuality | None) -> tuple[Invoice, ConfidenceReport, str | None]:
+def _traced_extract(p, markdown: str, ocr: OcrQuality | None,
+                    own_ico: str | None) -> tuple[Invoice, ConfidenceReport, str | None]:
     raw = p.extract(markdown)
-    raw.invoice = postprocess(raw.invoice, markdown)
+    raw.invoice = postprocess(raw.invoice, markdown, own_ico)
     report = build_report(raw.invoice, markdown, model_probabilities(raw.content, raw.logprobs), ocr)
     tracing.annotate({"confidence_overall": report.overall})
     return raw.invoice, report, tracing.current_run_id()
@@ -360,10 +362,12 @@ def _traced_extract(p, markdown: str, ocr: OcrQuality | None) -> tuple[Invoice, 
 
 def extract_invoice(
     markdown: str, provider: str, doc_id: str | None = None, ocr: OcrQuality | None = None,
+    own_ico: str | None = None,
 ) -> tuple[Invoice, ExtractionInfo, ConfidenceReport, str | None]:
-    """Returns the invoice, provider info, confidence report and the LangSmith run id (None when not traced)."""
+    """Returns the invoice, provider info, confidence report and the LangSmith run id (None when not traced).
+    `own_ico` is the client company, the buyer."""
     p = get_provider(provider)
     meta = {"document_id": doc_id, "provider": p.name, "model": p.model, "schema_version": SCHEMA_VERSION}
     with tracing.trace_context(p.name, meta):
-        invoice, report, run_id = _traced_extract(p, markdown, ocr)
+        invoice, report, run_id = _traced_extract(p, markdown, ocr, own_ico)
     return invoice, ExtractionInfo(provider=p.name, model=p.model), report, run_id

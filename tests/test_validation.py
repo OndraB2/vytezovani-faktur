@@ -460,15 +460,13 @@ def test_variable_symbol_filled_from_invoice_number():
     assert fill_variable_symbol(inv, "Variabilní symbol 120250457").variable_symbol is None
 
 
-def test_parties_swapped_when_model_took_us_for_supplier(monkeypatch):
-    from app.config import settings
-
-    monkeypatch.setattr(settings, "own_ico", "27082440")
+def test_parties_swapped_when_model_took_us_for_supplier():
     inv = valid_invoice(supplier_ico="27082440", supplier_name="My s.r.o.", buyer_ico="12345679", buyer_name="Dodavatel")
-    out = swap_parties(inv)
+    out = swap_parties(inv, "27082440")
     assert (out.supplier_ico, out.supplier_name, out.buyer_ico, out.buyer_name) == \
         ("12345679", "Dodavatel", "27082440", "My s.r.o.")
-    assert swap_parties(valid_invoice(buyer_ico="27082440")).supplier_ico == "12345679"
+    assert swap_parties(valid_invoice(buyer_ico="27082440"), "27082440").supplier_ico == "12345679"
+    assert swap_parties(inv, None) == inv  # another company's IČO, or none set: nothing to swap
 
 
 def test_item_name_completed_from_text():

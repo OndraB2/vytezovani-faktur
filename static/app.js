@@ -34,7 +34,7 @@ const REGISTRY_FLAGS = {
 };
 
 const state = {
-  config: null, docId: null, doc: null, pollTimer: null, validateTimer: null, verifyTimer: null,
+  me: null, config: null, docId: null, doc: null, pollTimer: null, validateTimer: null, verifyTimer: null,
   layout: null, previewKey: null, boxes: null, selected: null, zoom: 1,
   docs: [], filter: "all", search: "", checked: new Set(), listTimer: null,
   dirty: false, registry: null, verifying: false, reqSeq: 0,
@@ -54,7 +54,13 @@ async function api(path, opts = {}) {
   if (!res.ok) throw apiError(res, body);
   return body;
 }
+// The session ended (logout elsewhere, expiry, password reset): log in again, then back to this document.
+function toLogin() {
+  const id = location.hash.slice(1);
+  location.replace(`/login.html${id ? `?next=${encodeURIComponent(id)}` : ""}`);
+}
 function apiError(res, body) {
+  if (res.status === 401) toLogin();
   const err = new Error(typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`);
   err.status = res.status;
   err.body = body;
@@ -93,16 +99,17 @@ function confirmCloud(provider) {
   const name = CLOUD_PROVIDERS[provider];
   const ls = state.config?.langsmith_enabled ? " a pro monitoring do LangSmith" : "";
   return confirm(
-    `Zvolili jste ${name} (cloud).\n\nRozpoznaný text faktury bude odeslán na servery ${name}${ls} mimo tento počítač. ` +
+    `Zvolili jste ${name} (cloud).\n\nRozpoznaný text faktury bude odeslán na servery ${name}${ls}. ` +
     "Originální soubor se neodesílá.\n\nPokračovat?"
   );
 }
 
 function selectedProvider() {
   const provider = $("#provider-select").value;
-  const cloud = provider in CLOUD_PROVIDERS;
-  if (cloud && !confirmCloud(provider)) return null;
-  return { provider, cloud_consent: cloud };
+  // The company's contract may cover the cloud already; then there is nothing to ask.
+  const ask = provider in CLOUD_PROVIDERS && !state.config?.cloud_consent;
+  if (ask && !confirmCloud(provider)) return null;
+  return { provider, cloud_consent: ask };
 }
 
 // --- Document list -----------------------------------------------------------
@@ -1102,14 +1109,6 @@ $("#file-input").addEventListener("change", (e) => {
   e.target.value = "";
 });
 
-$("#provider-select").addEventListener("change", (e) => {
-  const p = e.target.value;
-  if (p in CLOUD_PROVIDERS && !state.config?.[`${p}_enabled`]) {
-    toast(`${CLOUD_PROVIDERS[p]} není nakonfigurováno — nastavte ${p.toUpperCase()}_API_KEY v souboru .env`, true);
-    e.target.value = "ollama";
-  }
-});
-
 for (const [btn, list] of [["#btn-add-item", "line_items"], ["#btn-add-vat", "vat_breakdown"]]) {
   $(btn).addEventListener("click", () => {
     addRow(list).querySelector("input").focus();
@@ -1282,6 +1281,161 @@ window.addEventListener("drop", (e) => {
   uploadFiles(e.dataTransfer.files);
 });
 
+// --- Account and settings ------------------------------------------------------
+
+const ORG_FIELDS = [
+  "name", "ico", "dic", "street", "city", "zip", "country",
+  "pohoda_encoding", "pohoda_items", "pohoda_accounting", "pohoda_bank_account",
+];
+const isAdmin = () => state.me?.user.role === "admin";
+
+// Validation errors come as a list; show their messages, not "HTTP 422".
+function errorText(e) {
+  const detail = e.body?.detail;
+  if (!Array.isArray(detail)) return e.message;
+  return detail.map((d) => String(d.msg ?? d.message ?? "").replace(/^Value error, /, "")).join("; ");
+}
+
+function renderAccount() {
+  const { user, org } = state.me;
+  const name = $("#account-name");
+  name.textContent = `${org.name} · ${user.email}`;
+  name.title = name.textContent;
+}
+
+function showTab(tab) {
+  for (const b of document.querySelectorAll("#settings [data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === tab);
+  for (const p of document.querySelectorAll("#settings [data-panel]")) p.hidden = !p.dataset.panel.split(" ").includes(tab);
+}
+
+function openSettings(tab = "company") {
+  for (const f of ORG_FIELDS) $(`#org-${f}`).value = state.me.org[f] ?? "";
+  $("#org-fields").disabled = !isAdmin();
+  $("#org-readonly").hidden = isAdmin();
+  $('#settings [data-tab="users"]').hidden = !isAdmin();
+  $("#btn-org-ares").hidden = !state.config?.registry_enabled;
+  $("#invite-link").hidden = true;
+  showTab(tab);
+  $("#settings").showModal();
+  if (isAdmin()) loadUsers();
+}
+
+$("#btn-settings").addEventListener("click", () => openSettings());
+$("#settings .tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-tab]")?.dataset.tab;
+  if (tab) showTab(tab);
+});
+
+$("#org-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(ORG_FIELDS.map((f) => [f, $(`#org-${f}`).value.trim() || null]));
+  data.country = data.country?.toUpperCase() || "CZ";
+  try {
+    state.me.org = await api("/api/org", jsonOpts("PUT", data));
+    renderAccount();
+    toast("Nastavení firmy uloženo");
+    // Export checks of an approved document depend on the company's details.
+    if (state.doc?.meta.status === "approved") openDoc(state.docId, { reloadPreview: false });
+  } catch (err) {
+    toast(errorText(err), true);
+  }
+});
+
+$("#btn-org-ares").addEventListener("click", async () => {
+  try {
+    const found = await api("/api/org/ares", jsonOpts("POST", { ico: $("#org-ico").value }));
+    for (const f of ["name", "ico", "dic", "street", "city", "zip", "country"]) if (found[f]) $(`#org-${f}`).value = found[f];
+    toast("Údaje z ARES doplněny — zkontrolujte je a uložte");
+  } catch (err) {
+    toast(errorText(err), true);
+  }
+});
+
+async function loadUsers() {
+  let users = [];
+  try {
+    users = await api("/api/org/users");
+  } catch (err) {
+    toast(errorText(err), true);
+  }
+  $("#users-body").replaceChildren(...users.map((u) => {
+    const row = $("#user-row").content.firstElementChild.cloneNode(true);
+    row.dataset.id = u.id;
+    row.dataset.email = u.email;
+    row.querySelector(".u-email").textContent = u.email + (u.has_password ? "" : " (pozvánka nepřijata)");
+    row.querySelector(".u-role").textContent = u.role === "admin" ? "správce" : "uživatel";
+    row.querySelector(".u-login").textContent = u.last_login_at ? new Date(u.last_login_at).toLocaleString("cs-CZ") : "–";
+    const self = u.id === state.me.user.id; // one's own password is changed on the Heslo tab
+    for (const b of row.querySelectorAll("[data-action]")) b.hidden = self;
+    return row;
+  }));
+}
+
+function showLink(link) {
+  $("#invite-link-url").value = link;
+  $("#invite-link").hidden = false;
+  $("#invite-link-url").select();
+}
+
+$("#users-body").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-action]");
+  if (!btn) return;
+  const { id, email } = btn.closest("tr").dataset;
+  try {
+    if (btn.dataset.action === "link") {
+      showLink((await api(`/api/org/users/${id}/password-link`, { method: "POST" })).link);
+    } else if (confirm(`Odebrat uživatele ${email}? Přístup ztratí okamžitě.`)) {
+      await api(`/api/org/users/${id}`, { method: "DELETE" });
+      loadUsers();
+    }
+  } catch (err) {
+    toast(errorText(err), true);
+  }
+});
+
+$("#invite-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("/api/org/users", jsonOpts("POST", { email: $("#invite-email").value, role: $("#invite-role").value }));
+    e.target.reset();
+    showLink(r.link);
+    loadUsers();
+  } catch (err) {
+    toast(errorText(err), true);
+  }
+});
+
+$("#btn-copy-link").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("#invite-link-url").value);
+    toast("Odkaz zkopírován");
+  } catch {
+    $("#invite-link-url").select(); // no clipboard access (plain http): copy by hand
+  }
+});
+
+$("#password-change").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/auth/password", jsonOpts("POST", {
+      current_password: $("#pw-current").value, new_password: $("#pw-new").value,
+    }));
+    e.target.reset();
+    toast("Heslo změněno");
+  } catch (err) {
+    toast(errorText(err), true);
+  }
+});
+
+$("#btn-logout").addEventListener("click", async () => {
+  if (!(await leaveCurrent())) return;
+  try {
+    await api("/api/auth/logout", { method: "POST" });
+  } finally {
+    location.replace("/login.html");
+  }
+});
+
 // --- Init --------------------------------------------------------------------
 
 (async function init() {
@@ -1289,19 +1443,26 @@ window.addEventListener("drop", (e) => {
   state.filter = FILTERS[filter] ? filter : "all";
   $("#opt-auto-next").checked = !!prefs.get("autoNext", "");
   try {
+    state.me = await api("/api/me");
+    renderAccount();
     state.config = await api("/api/config");
     for (const [p, name] of Object.entries(CLOUD_PROVIDERS)) {
       const opt = $(`#provider-select option[value="${p}"]`);
       opt.textContent = opt.textContent.replace(name, `${name} ${state.config[`${p}_model`]}`);
-      if (!state.config[`${p}_enabled`]) opt.textContent += " — nenakonfigurováno";
       if (state.config.langsmith_enabled) opt.textContent += " + LangSmith trace";
     }
     const traceLocal = state.config.langsmith_enabled && state.config.langsmith_trace_local;
     $('#provider-select option[value="ollama"]').textContent =
       `Lokální (Ollama ${state.config.ollama_model})` + (traceLocal ? " + LangSmith trace" : "");
+    // Only what the server can use, its default first; no choice to show when there is one.
+    const select = $("#provider-select");
+    for (const opt of [...select.options]) if (!state.config.providers.includes(opt.value)) opt.remove();
+    for (const p of state.config.providers) select.append(select.querySelector(`option[value="${p}"]`));
+    select.value = state.config.providers[0] ?? "";
+    select.closest("label").hidden = state.config.providers.length < 2;
     await refreshList();
   } catch (e) {
-    toast(`Server nedostupný: ${e.message}`, true);
+    if (e.status !== 401) toast(`Server nedostupný: ${e.message}`, true);
   }
   const id = location.hash.slice(1);
   if (id) openDoc(id);

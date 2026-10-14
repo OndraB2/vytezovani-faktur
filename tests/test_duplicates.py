@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from app import duplicates, storage, summary
 from app.confidence import ConfidenceReport, FieldConfidence
-from helpers import sample_invoice, seed_doc
+from helpers import ORG_A, ORG_B, sample_invoice, seed_doc
 
 
 def seeded(status="parsed", **fields) -> str:
@@ -24,7 +24,7 @@ def test_same_supplier_and_number_is_a_duplicate(data_dir):
     first = seeded("approved", invoice_number="FV-2025-0042")
     other = seeded(invoice_number="FV-2025-0043")
     inv = sample_invoice(invoice_number="fv 2025 0042")
-    found = duplicates.find("00000000-0000-0000-0000-000000000000", inv)
+    found = duplicates.find("00000000-0000-0000-0000-000000000000", inv, ORG_A)
     assert [(d.id, d.match, d.status) for d in found] == [(first, "invoice_number", "approved")]
     assert other not in {d.id for d in found}
     [issue] = duplicates.issues(found)
@@ -33,14 +33,19 @@ def test_same_supplier_and_number_is_a_duplicate(data_dir):
 
 def test_document_is_not_its_own_duplicate_and_suppliers_differ(data_dir):
     doc_id = seeded()
-    assert duplicates.find(doc_id, sample_invoice()) == []
-    assert duplicates.find("x", sample_invoice(supplier_ico="00000019")) == []
+    assert duplicates.find(doc_id, sample_invoice(), ORG_A) == []
+    assert duplicates.find("x", sample_invoice(supplier_ico="00000019"), ORG_A) == []
+
+
+def test_another_company_is_no_duplicate(data_dir):
+    seeded()
+    assert duplicates.find("x", sample_invoice(), ORG_B) == []
 
 
 def test_missing_summaries_are_built_on_demand(data_dir):
     doc_id = seed_doc("parsed")  # no summary yet, like documents from before summaries
     assert storage.load_meta(doc_id).summary is None
-    assert [d.id for d in duplicates.find("x", sample_invoice())] == [doc_id]
+    assert [d.id for d in duplicates.find("x", sample_invoice(), ORG_A)] == [doc_id]
     assert storage.load_meta(doc_id).summary.invoice_number == "FV-2025-0042"
 
 

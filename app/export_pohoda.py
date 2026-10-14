@@ -77,7 +77,7 @@ def _var_symbol(v: View) -> str | None:
     return None
 
 
-def _header(inv: ET.Element, v: View) -> None:
+def _header(inv: ET.Element, v: View, accounting: str | None, bank_account: str | None) -> None:
     h = _sub(inv, "inv", "invoiceHeader")
     _sub(h, "inv", "invoiceType", "receivedInvoice")
     if vs := _var_symbol(v):
@@ -87,10 +87,8 @@ def _header(inv: ET.Element, v: View) -> None:
     _sub(h, "inv", "dateTax", v.tax_date.isoformat())
     if v.due_date:
         _sub(h, "inv", "dateDue", v.due_date.isoformat())
-    from .config import settings  # read at render time: tests and the UI may change it
-
-    if settings.pohoda_accounting:
-        _sub(_sub(h, "inv", "accounting"), "typ", "ids", settings.pohoda_accounting)
+    if accounting:
+        _sub(_sub(h, "inv", "accounting"), "typ", "ids", accounting)
     if v.domestic_supplier:
         _sub(_sub(h, "inv", "classificationVAT"), "typ", "classificationVATType", "inland")
     else:
@@ -105,8 +103,8 @@ def _header(inv: ET.Element, v: View) -> None:
             _sub(addr, "typ", tag, _cut(value, n, f"Údaj dodavatele „{tag}“", v))
     _sub(_sub(addr, "typ", "country"), "typ", "ids", p.country)
     _sub(_sub(h, "inv", "paymentType"), "typ", "paymentType", "draft")
-    if settings.pohoda_bank_account:
-        _sub(_sub(h, "inv", "account"), "typ", "ids", settings.pohoda_bank_account)
+    if bank_account:
+        _sub(_sub(h, "inv", "account"), "typ", "ids", bank_account)
     if v.account:
         pay = _sub(h, "inv", "paymentAccount")
         _sub(pay, "typ", "accountNo", f"{v.account.prefix}-{v.account.number}" if v.account.prefix else v.account.number)
@@ -160,8 +158,10 @@ def _summary(inv: ET.Element, v: View, foreign: bool, with_items: bool) -> None:
 
 
 def render(views: list[View], *, encoding: str = "windows-1250", own_ico: str | None = None,
-           items: str = "auto", pack_id: str | None = None) -> bytes:
-    """One dataPack with an item per invoice. Adds format-specific warnings to each view."""
+           items: str = "auto", accounting: str | None = None, bank_account: str | None = None,
+           pack_id: str | None = None) -> bytes:
+    """One dataPack with an item per invoice. Adds format-specific warnings to each view.
+    `accounting` (předkontace) and `bank_account` are shortcuts defined in the company's Pohoda."""
     attrs = {"version": "2.0", "id": pack_id or f"vf-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(2)}"}
     if own_ico:
         attrs["ico"] = own_ico  # must match the accounting unit the file is imported into
@@ -170,13 +170,13 @@ def render(views: list[View], *, encoding: str = "windows-1250", own_ico: str | 
     for v in views:
         if not own_ico:
             v.warnings.append(Issue(field="pohoda", level="warning",
-                                    message="Bez OWN_ICO Pohoda nekontroluje účetní jednotku, do které se importuje"))
+                                    message="Bez IČO firmy (Nastavení) Pohoda nekontroluje účetní jednotku, do které se importuje"))
         foreign = v.currency != "CZK"
         # Foreign currency needs items: its summary has no VAT split.
         with_items = foreign or items == "always" or (items == "auto" and v.items_exported)
         pack_item = _sub(root, "dat", "dataPackItem", id=v.doc_id, version="2.0")
         inv = _sub(pack_item, "inv", "invoice", version="2.0")
-        _header(inv, v)
+        _header(inv, v, accounting, bank_account)
         if with_items:
             _items(inv, v, foreign)
         _summary(inv, v, foreign, with_items)

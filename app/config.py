@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -9,18 +8,27 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", extra="ignore")
 
-    data_dir: Path = BASE_DIR / "data"
+    data_dir: Path = BASE_DIR / "data"  # documents and app.db (client companies, users, sessions)
     max_upload_mb: int = 20
 
+    # Web access: the address clients open (invitation links, the CSRF origin check) and the session cookie.
+    public_url: str | None = None  # e.g. https://faktury.example.cz; unset = taken from the request
+    cookie_secure: bool = True  # false only for local http:// development
+    session_days: int = 14
+
+    # Local LLM; off on a server without a GPU, where the cloud provider does the parsing.
+    ollama_enabled: bool = True
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:3b"
     ollama_timeout_s: float = 300.0
     # Ollama silently drops the start of a prompt that doesn't fit; long multi-page invoices may need more.
     ollama_num_ctx: int = 8192
 
-    # Cloud provider — only used when the key is set AND the user opts in per request.
+    # Cloud provider — only used when the key is set AND there is consent: per request, or the client
+    # company's recorded consent (its contract).
     openai_api_key: str | None = None
     openai_model: str = "gpt-5.4-mini"
+    openai_base_url: str | None = None  # e.g. an EU data residency endpoint; unset = the default API
     # Groq: OpenAI-compatible API. Needs a model with strict json_schema (gpt-oss, qwen); no logprobs on Groq.
     groq_api_key: str | None = None
     groq_model: str = "openai/gpt-oss-20b"
@@ -32,22 +40,6 @@ class Settings(BaseSettings):
     ocr_confidence_threshold: float = 0.3
     # Small GPUs are better left to the LLM; set "auto" or "cuda" if VRAM allows.
     docling_device: str = "cpu"
-
-    # Our own company: the buyer on received invoices (exports, and swapping parties the model mixed up).
-    own_ico: str | None = None
-    own_dic: str | None = None
-    own_name: str | None = None
-    own_street: str | None = None  # "Ulice 123/4"
-    own_city: str | None = None
-    own_zip: str | None = None
-    own_country: str = "CZ"
-    own_from_ares: bool = True  # fill missing own details from ARES (only with REGISTRY_ENABLED)
-
-    # Pohoda XML import: Stormware's own samples are Windows-1250; the "ids" are shortcuts in Pohoda.
-    pohoda_encoding: Literal["windows-1250", "utf-8"] = "windows-1250"
-    pohoda_items: Literal["auto", "always", "never"] = "auto"
-    pohoda_accounting: str | None = None  # předkontace
-    pohoda_bank_account: str | None = None  # our bank account in Pohoda
 
     # Supplier verification in ARES and the VAT register (MF ČR) — off unless enabled; sends only IČO/DIČ.
     registry_enabled: bool = False
@@ -71,6 +63,12 @@ class Settings(BaseSettings):
     @property
     def groq_enabled(self) -> bool:
         return bool(self.groq_api_key)
+
+    @property
+    def providers(self) -> list[str]:
+        """Usable providers, the default first."""
+        enabled = {"ollama": self.ollama_enabled, "openai": self.openai_enabled, "groq": self.groq_enabled}
+        return [p for p, on in enabled.items() if on]
 
     @property
     def langsmith_enabled(self) -> bool:

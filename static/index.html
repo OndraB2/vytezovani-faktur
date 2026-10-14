@@ -25,6 +25,11 @@
         <input id="file-input" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/png,image/jpeg" hidden>
       </label>
       <button id="btn-shortcuts" class="btn small" type="button" aria-label="Klávesové zkratky" title="Klávesové zkratky (?)">?</button>
+      <div class="account">
+        <span id="account-name" class="account-name muted"></span>
+        <button id="btn-settings" class="btn small" type="button">Nastavení</button>
+        <button id="btn-logout" class="btn small" type="button">Odhlásit</button>
+      </div>
     </div>
   </header>
 
@@ -62,7 +67,7 @@
       <main id="empty-state" class="empty">
         <div id="dropzone" class="dropzone">
           <p><strong>Přetáhněte sem faktury</strong> (PDF, JPG, PNG, i více najednou)</p>
-          <p class="muted">nebo použijte tlačítko „Nahrát faktury“. Zpracování probíhá lokálně na tomto počítači, soubory postupně ve frontě.</p>
+          <p class="muted">nebo použijte tlačítko „Nahrát faktury“. Soubory se zpracují postupně ve frontě a uvidíte je jen vy a kolegové z vaší firmy.</p>
         </div>
       </main>
 
@@ -289,6 +294,104 @@
     </table>
     <form method="dialog"><button class="btn">Zavřít</button></form>
   </dialog>
+
+  <dialog id="settings" class="dialog settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">Nastavení</h2>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="company">Firma</button>
+      <button type="button" role="tab" data-tab="pohoda">Export do Pohody</button>
+      <button type="button" role="tab" data-tab="users" data-admin>Uživatelé</button>
+      <button type="button" role="tab" data-tab="password">Heslo</button>
+    </div>
+
+    <form id="org-form" autocomplete="off">
+      <fieldset id="org-fields">
+        <section data-panel="company">
+          <p class="muted small">Vaše firma je odběratelem přijatých faktur: údaje jdou do exportu ISDOC a Pohoda
+            a podle IČO se pozná, když model prohodí dodavatele a odběratele.</p>
+          <div class="grid">
+            <div class="field wide"><label for="org-name">Název</label><input id="org-name" name="name" required></div>
+            <div class="field">
+              <label for="org-ico">IČO</label>
+              <div class="input-row">
+                <input id="org-ico" name="ico" inputmode="numeric" maxlength="8">
+                <button id="btn-org-ares" class="btn small" type="button" title="Doplnit název, DIČ a adresu z ARES">ARES</button>
+              </div>
+            </div>
+            <div class="field"><label for="org-dic">DIČ</label><input id="org-dic" name="dic"></div>
+            <div class="field wide"><label for="org-street">Ulice a číslo</label><input id="org-street" name="street" placeholder="Ulice 123/4"></div>
+            <div class="field"><label for="org-city">Obec</label><input id="org-city" name="city"></div>
+            <div class="field"><label for="org-zip">PSČ</label><input id="org-zip" name="zip"></div>
+            <div class="field"><label for="org-country">Země</label><input id="org-country" name="country" maxlength="2"></div>
+          </div>
+        </section>
+        <section data-panel="pohoda" hidden>
+          <div class="grid">
+            <div class="field">
+              <label for="org-pohoda_encoding">Kódování XML</label>
+              <select id="org-pohoda_encoding" name="pohoda_encoding">
+                <option value="windows-1250">Windows-1250 (jako vzory Stormware)</option>
+                <option value="utf-8">UTF-8</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="org-pohoda_items">Položky</label>
+              <select id="org-pohoda_items" name="pohoda_items">
+                <option value="auto">když sedí na rekapitulaci DPH</option>
+                <option value="always">vždy</option>
+                <option value="never">nikdy, jen souhrn</option>
+              </select>
+            </div>
+            <div class="field"><label for="org-pohoda_accounting">Předkontace (zkratka)</label><input id="org-pohoda_accounting" name="pohoda_accounting"></div>
+            <div class="field"><label for="org-pohoda_bank_account">Náš bankovní účet (zkratka)</label><input id="org-pohoda_bank_account" name="pohoda_bank_account"></div>
+          </div>
+          <p class="muted small">Zkratky musí v Pohodě existovat; prázdné pole se do exportu nezapíše.</p>
+        </section>
+        <div class="dialog-actions" data-panel="company pohoda">
+          <span id="org-readonly" class="muted small" hidden>Údaje firmy mění správce firmy.</span>
+          <button class="btn primary" type="submit">Uložit</button>
+        </div>
+      </fieldset>
+    </form>
+
+    <section data-panel="users" hidden>
+      <table class="users">
+        <thead><tr><th>E-mail</th><th>Role</th><th>Poslední přihlášení</th><th></th></tr></thead>
+        <tbody id="users-body"></tbody>
+      </table>
+      <form id="invite-form" class="invite" autocomplete="off">
+        <input id="invite-email" type="email" placeholder="e-mail kolegy" aria-label="E-mail nového uživatele" required>
+        <select id="invite-role" aria-label="Role">
+          <option value="member">uživatel</option>
+          <option value="admin">správce</option>
+        </select>
+        <button class="btn small" type="submit">Pozvat</button>
+      </form>
+      <div id="invite-link" class="link-box" hidden>
+        <p class="small">Pošlete tento odkaz kolegovi, nastaví si s ním heslo (platí 7 dní, jen jednou):</p>
+        <div class="input-row"><input id="invite-link-url" readonly aria-label="Odkaz pro nastavení hesla"><button id="btn-copy-link" class="btn small" type="button">Kopírovat</button></div>
+      </div>
+    </section>
+
+    <form id="password-change" data-panel="password" hidden>
+      <div class="grid">
+        <div class="field wide"><label for="pw-current">Současné heslo</label><input id="pw-current" type="password" autocomplete="current-password" required></div>
+        <div class="field wide"><label for="pw-new">Nové heslo (alespoň 10 znaků)</label><input id="pw-new" type="password" autocomplete="new-password" minlength="10" required></div>
+      </div>
+      <p class="muted small">Ostatní přihlášení (jiné prohlížeče) se odhlásí.</p>
+      <div class="dialog-actions"><button class="btn primary" type="submit">Změnit heslo</button></div>
+    </form>
+
+    <form method="dialog" class="dialog-close"><button class="btn">Zavřít</button></form>
+  </dialog>
+
+  <template id="user-row">
+    <tr>
+      <td class="u-email"></td><td class="u-role"></td><td class="u-login muted"></td>
+      <td class="u-actions"><button class="btn small" type="button" data-action="link">Nový odkaz</button>
+        <button class="icon-btn" type="button" data-action="remove" aria-label="Odebrat uživatele" title="Odebrat">×</button></td>
+    </tr>
+  </template>
 
   <svg id="link-layer" class="link-layer" aria-hidden="true">
     <defs>

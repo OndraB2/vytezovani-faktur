@@ -1,0 +1,32 @@
+# Production: docker compose up -d --build (DOMAIN and the app settings in .env next to this file).
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      PUBLIC_URL: https://${DOMAIN:?nastavte DOMAIN v .env}
+    volumes:
+      - data:/data
+    # Not published: only Caddy reaches it, over the compose network.
+
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+      MAX_BODY: ${CADDY_MAX_BODY:-25MB}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  data:
+  caddy_data:
+  caddy_config:

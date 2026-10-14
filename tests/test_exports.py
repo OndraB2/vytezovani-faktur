@@ -7,11 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from app import export_isdoc, export_pohoda, storage
-from app.accounting import ExportError, build_view, czech_rates, split_address, split_street
-from app.config import settings
+from app import db, export_isdoc, export_pohoda, storage
+from app.accounting import ExportError, build_view, czech_rates, own_company, split_address, split_street
 from app.schema import ExportEnvelope, Invoice
-from helpers import sample_invoice, seed_doc
+from helpers import ORG_A, OWN_A, sample_invoice, seed_doc
 
 lxml = pytest.importorskip("lxml.etree")
 ISDOC_XSD = Path(__file__).parent / "schemas" / "isdoc-invoice-6.0.2.xsd"
@@ -35,17 +34,13 @@ def invoice(**overrides) -> Invoice:
     return Invoice.model_validate(data | overrides)
 
 
-def view(inv: Invoice | None = None, **overrides):
+OWN = own_company(db.Org(**OWN_A, id=ORG_A, created_at=datetime(2024, 1, 1, tzinfo=timezone.utc)))
+
+
+def view(inv: Invoice | None = None, own=OWN, **overrides):
     env = ExportEnvelope(document_id=DOC_ID, source_filename="faktura.pdf", extraction=None,
                          approved_at=datetime(2024, 4, 22, tzinfo=timezone.utc), invoice=inv or invoice(**overrides))
-    return build_view(env)
-
-
-@pytest.fixture(autouse=True)
-def own_company(monkeypatch):
-    for k, v in dict(own_ico="27082440", own_dic="CZ27082440", own_name="Naše firma s.r.o.",
-                     own_street="Vymyšlená 123/4", own_city="Praha 1", own_zip="110 00").items():
-        monkeypatch.setattr(settings, k, v)
+    return build_view(env, own=own)
 
 
 # --- accounting view ---------------------------------------------------------------------
@@ -112,11 +107,10 @@ def test_missing_required_data_blocks_export():
     assert {i.field for i in e.value.issues} == {"invoice_number", "total_amount"}
 
 
-def test_without_own_company_the_buyer_is_used(monkeypatch):
-    monkeypatch.setattr(settings, "own_ico", None)
-    v = view(buyer_name="Firma", buyer_ico="45126489")
+def test_without_own_company_the_buyer_is_used():
+    v = view(buyer_name="Firma", buyer_ico="45126489", own=None)
     assert (v.customer.name, v.customer.ico) == ("Firma", "45126489")
-    assert any("OWN_ICO" in w.message for w in v.warnings)
+    assert any("Nastavení firmy" in w.message for w in v.warnings)
 
 
 def test_non_payer_is_not_vat_applicable():

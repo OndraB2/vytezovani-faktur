@@ -1,9 +1,11 @@
+import time
+
 import pytest
 
 from app import storage
 from app.config import settings
 
-from helpers import PDF, seed_doc, wait_status
+from helpers import ORG_A, PDF, make_org, seed_doc, wait_status
 
 
 def upload(client, name="faktura.pdf", content=PDF, **form):
@@ -71,22 +73,36 @@ def test_queue_positions_cancel_and_conflicts(client, fake_processing):
     assert ids[1] not in fake_processing.calls
 
 
-def test_restart_requeues_local_jobs_only(data_dir, fake_processing):
+def test_restart_requeues_local_jobs_only(data_dir, fake_processing, monkeypatch):
+    from datetime import datetime, timezone
+
     from fastapi.testclient import TestClient
 
     from app.main import app
+    from helpers import login, make_user
 
-    local = storage.create("a.pdf", "pdf", PDF).id
-    storage.update_meta(local, status="queued", pending_provider="ollama")
-    cloud = storage.create("b.pdf", "pdf", PDF).id
-    storage.update_meta(cloud, status="queued", pending_provider="openai")
-    running = storage.create("c.pdf", "pdf", PDF).id
-    storage.update_meta(running, status="processing", pending_provider="ollama")
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
+    make_org(ORG_A)
+    consenting = make_org("cccccccc-0000-4000-8000-000000000003", cloud_consent_at=datetime.now(timezone.utc))
+    make_user(ORG_A, "admin@a.cz")
+
+    def queued(org_id, provider, status="queued"):
+        doc_id = storage.create("a.pdf", "pdf", PDF, org_id=org_id).id
+        storage.update_meta(doc_id, status=status, pending_provider=provider)
+        return doc_id
+
+    local, cloud, running = queued(ORG_A, "ollama"), queued(ORG_A, "openai"), queued(ORG_A, "ollama", "processing")
+    covered = queued(consenting.id, "openai")  # the company's contract covers the cloud
 
     with TestClient(app) as c:
+        login(c, "admin@a.cz")
         wait_status(c, local, "parsed")
         assert storage.load_meta(cloud).status == "failed"
         assert storage.load_meta(running).status == "failed"
+        end = time.monotonic() + 5
+        while storage.load_meta(covered).status != "parsed" and time.monotonic() < end:
+            time.sleep(0.02)
+        assert storage.load_meta(covered).status == "parsed"
 
 
 def test_reextract_queues_document(client, fake_processing):

@@ -276,12 +276,47 @@ table.items input { width: 100%; }
 }
 .dialog::backdrop { background: rgb(0 0 0 / 35%); }
 .dialog h2 { margin-top: 0; }
-.dialog form { margin-top: 12px; text-align: right; }
+.dialog form[method="dialog"] { margin-top: 12px; text-align: right; }
 .shortcuts td { padding: 3px 12px 3px 0; vertical-align: top; }
 kbd {
   font: 12px ui-monospace, monospace; padding: 1px 5px; border-radius: 4px;
   border: 1px solid var(--border); border-bottom-width: 2px; background: var(--bg);
 }
+
+.small { font-size: 12px; }
+.account { display: flex; gap: 8px; align-items: center; padding-left: 12px; border-left: 1px solid var(--border); }
+.account-name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.dialog.settings { width: min(680px, calc(100% - 32px)); max-width: none; }
+.dialog .dialog-close { margin-top: 16px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 14px; flex-wrap: wrap; }
+.tabs button {
+  font: inherit; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted);
+  padding: 6px 10px; cursor: pointer; margin-bottom: -1px;
+}
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+#org-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+#org-fields:disabled input, #org-fields:disabled select { border-style: dashed; }
+.dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 14px; }
+.input-row { display: flex; gap: 6px; }
+.input-row input { flex: 1; }
+.users { width: 100%; border-collapse: collapse; font-size: 13px; }
+.users th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; }
+.users td, .users th { padding: 5px 6px; border-bottom: 1px solid var(--border); }
+.users .u-actions { text-align: right; white-space: nowrap; }
+.invite { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+.invite input { flex: 1; min-width: 180px; }
+.link-box { margin-top: 10px; padding: 8px 10px; background: var(--bg); border-radius: 6px; }
+.link-box p { margin: 0 0 6px; }
+
+.login-page { display: flex; align-items: center; justify-content: center; padding: 16px; }
+.login-card {
+  width: min(380px, 100%); background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 24px;
+}
+.login-card h1 { font-size: 18px; margin: 0 0 16px; }
+.login-form { display: flex; flex-direction: column; gap: 12px; }
+.login-form p { margin: 0; }
 
 .toast {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);

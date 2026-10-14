@@ -6,16 +6,13 @@ payment. The VAT recap is the source of truth: when the items don't add up to it
 export carries one line per rate instead, so the tax amounts always equal the invoice's.
 """
 
-import json
 import logging
 import re
-import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from . import registry
-from .config import settings
+from . import db, registry
 from .schema import CzAccount, ExportEnvelope, Invoice, LineItem, is_rounding, parse_account
 from .validation import EU_VAT_RATES, Issue
 
@@ -23,7 +20,6 @@ log = logging.getLogger(__name__)
 
 CENT = Decimal("0.01")
 TOLERANCE = Decimal("1")  # as in validation: totals are often rounded to whole crowns
-OWN_ARES_TTL_S = 30 * 24 * 3600
 
 COUNTRY_NAMES = {
     "CZ": "Česká republika", "SK": "Slovensko", "DE": "Německo", "AT": "Rakousko", "PL": "Polsko",
@@ -171,7 +167,7 @@ def split_street(s: str | None) -> tuple[str | None, str | None]:
     return (m[1].strip(), m[2]) if m else ((s or "").strip() or None, None)
 
 
-def _ares_party(a: registry.AresSubject) -> Party:
+def ares_party(a: registry.AresSubject) -> Party:
     return Party(ico=a.ico, dic=a.dic, name=a.name, street=a.street, building_number=a.building_number,
                  city=a.city, zip=a.zip, country=a.country or "CZ")
 
@@ -183,44 +179,20 @@ def _supplier(inv: Invoice, rep: registry.RegistryReport | None) -> Party:
     party = Party(ico=inv.supplier_ico, dic=inv.supplier_dic, name=inv.supplier_name, street=street,
                   building_number=number, city=city, zip=zip_, country=country)
     if registry.is_current(rep, inv) and rep.ares:
-        a = _ares_party(rep.ares)  # the registered address beats the parsed line
+        a = ares_party(rep.ares)  # the registered address beats the parsed line
         party.name = party.name or a.name
         party.street, party.building_number, party.city, party.zip, party.country = \
             a.street, a.building_number, a.city, a.zip, a.country
     return party
 
 
-def _own_from_ares() -> Party | None:
-    """Our company from ARES by OWN_ICO, cached in data/own_company.json (only with REGISTRY_ENABLED)."""
-    if not (settings.own_from_ares and settings.registry_enabled and settings.own_ico):
+def own_company(org: db.Org | None) -> Party | None:
+    """The client company as the buyer, from its settings (the admin can fill them from ARES)."""
+    if org is None or not org.ico:
         return None
-    cache = settings.data_dir / "own_company.json"
-    try:
-        cached = json.loads(cache.read_text("utf-8"))
-        if cached.get("ico") == settings.own_ico and time.time() - cached["fetched"] < OWN_ARES_TTL_S:
-            return _ares_party(registry.AresSubject.model_validate(cached["subject"]))
-    except (OSError, ValueError, KeyError):
-        pass
-    status, subject, _ = registry._fetch_ares(settings.own_ico)
-    if status != "ok":
-        return None
-    cache.write_text(json.dumps({"ico": settings.own_ico, "fetched": time.time(),
-                                 "subject": subject.model_dump(mode="json")}, ensure_ascii=False), "utf-8")
-    return _ares_party(subject)
-
-
-def own_company() -> Party | None:
-    s = settings
-    if not s.own_ico:
-        return None
-    street, number = split_street(s.own_street)
-    party = Party(ico=s.own_ico, dic=s.own_dic, name=s.own_name, street=street, building_number=number,
-                  city=s.own_city, zip=(s.own_zip or "").replace(" ", "") or None, country=s.own_country)
-    if not (party.name and party.street and party.city and party.zip) and (a := _own_from_ares()):
-        for k in ("dic", "name", "street", "building_number", "city", "zip", "country"):
-            if not getattr(party, k):
-                setattr(party, k, getattr(a, k))
-    return party
+    street, number = split_street(org.street)
+    return Party(ico=org.ico, dic=org.dic, name=org.name, street=street, building_number=number,
+                 city=org.city, zip=(org.zip or "").replace(" ", "") or None, country=org.country)
 
 
 # --- VAT recap and lines ----------------------------------------------------------------
@@ -312,7 +284,8 @@ def _line(li, rate: Decimal, with_vat: bool) -> Line:
 
 # --- the view ----------------------------------------------------------------------------
 
-def build_view(env: ExportEnvelope, rep: registry.RegistryReport | None = None) -> View:
+def build_view(env: ExportEnvelope, rep: registry.RegistryReport | None = None, own: Party | None = None) -> View:
+    """`own` is the client company, the buyer (see own_company)."""
     inv = env.invoice
     missing = [(f, label) for f, label in (("invoice_number", "číslo faktury"), ("issue_date", "datum vystavení"),
                                            ("total_amount", "celková částka")) if getattr(inv, f) in (None, "")]
@@ -335,14 +308,13 @@ def build_view(env: ExportEnvelope, rep: registry.RegistryReport | None = None) 
     if abs(rounding) > TOLERANCE:
         warn("total_amount", f"Rekapitulace DPH ({payable - rounding}) neodpovídá celkové částce ({payable})")
 
-    own = own_company()
     if own:
         customer = own
         if inv.buyer_ico and inv.buyer_ico != own.ico:
             warn("buyer_ico", f"Odběratel na faktuře ({inv.buyer_ico}) není naše firma ({own.ico})")
     else:
         customer = Party(ico=inv.buyer_ico, dic=inv.buyer_dic, name=inv.buyer_name)
-        warn("buyer_ico", "Údaje odběratele (naší firmy) nejsou nastavené — doplňte OWN_ICO a další OWN_* v .env")
+        warn("buyer_ico", "Údaje odběratele (naší firmy) nejsou nastavené — doplňte IČO a adresu v Nastavení firmy")
     if not (supplier.street and supplier.city and supplier.zip):
         warn("supplier_address", "Adresa dodavatele je neúplná — doplňte ji nebo zapněte ověření v ARES")
     if not supplier.name:

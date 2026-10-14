@@ -23,12 +23,13 @@ class Duplicate(BaseModel):
     match: Literal["invoice_number", "variable_symbol"]
 
 
-def find(doc_id: str, inv: Invoice, metas: list[storage.DocumentMeta] | None = None) -> list[Duplicate]:
+def find(doc_id: str, inv: Invoice, org_id: str) -> list[Duplicate]:
+    """Documents of the same company only: another company receiving the same invoice is no duplicate."""
     mine = set(summary.duplicate_keys(inv))
     if not mine:
         return []
     out = []
-    for m in metas if metas is not None else storage.list_all():
+    for m in storage.list_all(org_id):
         if m.id == doc_id:
             continue
         m = summary.ensure(m)

@@ -4,12 +4,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
-from . import duplicates, exports, layout, registry, storage, summary, tracing
+from . import accounts, auth, db, duplicates, exports, layout, registry, storage, summary, tracing
 from .accounting import ExportError
 from .config import BASE_DIR, settings
 from .extraction import extract_document
@@ -28,15 +28,17 @@ processing_queue = ProcessingQueue(lambda doc_id, provider: process_document(doc
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    db.init()
     # The queue lives in memory. A job that was running is lost; waiting local jobs are re-queued,
-    # cloud ones are not — the consent was given for that run, not for a silent resend.
-    for meta in sorted(storage.list_all(), key=lambda m: m.created_at):
+    # and cloud ones of a company whose contract covers the cloud. A consent given for one run is
+    # not one for a silent resend.
+    for meta in sorted(storage.list_every(), key=lambda m: m.created_at):
         if meta.status == "processing":
             storage.update_meta(meta.id, status="failed", error="Zpracování přerušeno restartem serveru")
         elif meta.status in ("queued", "uploaded"):
-            if meta.pending_provider == "ollama":
-                processing_queue.enqueue(meta.id, "ollama")
+            if meta.pending_provider in settings.providers and (
+                    meta.pending_provider == "ollama" or _org_consents(meta.org_id)):
+                processing_queue.enqueue(meta.id, meta.pending_provider)
             else:
                 storage.update_meta(meta.id, status="failed",
                                     error="Zpracování přerušeno restartem serveru — spusťte vytěžení znovu")
@@ -45,7 +47,11 @@ async def lifespan(_app: FastAPI):
     processing_queue.stop()
 
 
-app = FastAPI(title="Vytěžování faktur", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
+# The API description sits under /api, so it is behind the login like the API itself.
+app = FastAPI(title="Vytěžování faktur", docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json",
+              lifespan=lifespan)
+app.include_router(auth.router)
+app.include_router(accounts.router)
 
 MAGIC = {
     "pdf": (b"%PDF-",),
@@ -56,12 +62,21 @@ EXT_ALIASES = {"jpeg": "jpg"}
 MEDIA_TYPES = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg"}
 
 
-@app.middleware("http")
+app.middleware("http")(auth.middleware)
+
+# The page's own scripts and styles only; the docs page loads Swagger UI from a CDN, so it is left out.
+CSP = ("default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'self'")
+
+
+@app.middleware("http")  # added last, so it runs first and also covers the login middleware's answers
 async def security_headers(request, call_next):
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+    if resp.headers.get("content-type", "").startswith("text/html") and request.url.path != "/api/docs":
+        resp.headers["Content-Security-Policy"] = CSP
     # Revalidate everything: UI updates show up immediately and invoice data isn't kept in caches.
     resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -69,10 +84,18 @@ async def security_headers(request, call_next):
 
 # --- helpers -----------------------------------------------------------------
 
-def _get_meta(doc_id: str) -> storage.DocumentMeta:
-    if not storage.exists(doc_id):
+def owned_meta(doc_id: str, user: db.User = Depends(auth.current_user)) -> storage.DocumentMeta:
+    """The one place that decides whether a document is the user's: every /documents/{doc_id} route
+    depends on it. Another company's document is "not found", so its existence isn't revealed."""
+    meta = storage.load_meta(doc_id) if storage.exists(doc_id) else None
+    if meta is None or meta.org_id != user.org_id:
         raise HTTPException(404, "Dokument nenalezen")
-    return storage.load_meta(doc_id)
+    return meta
+
+
+def _org_consents(org_id: str | None) -> bool:
+    org = db.get_org(org_id) if org_id else None
+    return bool(org and org.cloud_consent_at)
 
 
 def _not_busy(meta: storage.DocumentMeta) -> None:
@@ -85,15 +108,22 @@ def _queue(doc_id: str, provider: str) -> int:
     return processing_queue.enqueue(doc_id, provider)
 
 
-def _check_provider(provider: str, cloud_consent: bool) -> None:
+def _check_provider(provider: str | None, cloud_consent: bool, org: db.Org) -> str:
+    """The provider to use (the server's default when none is asked for). A cloud provider needs
+    consent: given with the request, or recorded for the company (its contract)."""
+    if provider is None:
+        if not settings.providers:
+            raise HTTPException(503, "Není nastaven žádný model pro vytěžování")
+        provider = settings.providers[0]
     cloud = {"openai": settings.openai_enabled, "groq": settings.groq_enabled}
     if provider in cloud:
         if not cloud[provider]:
-            raise HTTPException(400, f"{provider} není nakonfigurováno (nastavte {provider.upper()}_API_KEY v .env)")
-        if not cloud_consent:
+            raise HTTPException(400, f"{provider} není na serveru nakonfigurováno")
+        if not (cloud_consent or org.cloud_consent_at):
             raise HTTPException(400, "Pro odeslání textu faktury do cloudu je nutný výslovný souhlas")
-    elif provider != "ollama":
+    elif provider != "ollama" or not settings.ollama_enabled:
         raise HTTPException(400, f"Neznámý provider: {provider}")
+    return provider
 
 
 def _pydantic_issues(e: ValidationError) -> list[dict]:
@@ -103,7 +133,7 @@ def _pydantic_issues(e: ValidationError) -> list[dict]:
     ]
 
 
-def _review(doc_id: str, inv: Invoice) -> dict:
+def _review(doc_id: str, inv: Invoice, org_id: str) -> dict:
     """Issues for the reviewer: business checks, the stored registry report and possible duplicates.
     The optional parts must not break validation."""
     issues, dups = validate_invoice(inv), []
@@ -112,7 +142,7 @@ def _review(doc_id: str, inv: Invoice) -> dict:
     except Exception:  # noqa: BLE001
         log.exception("doc %s: registry issues failed", doc_id)
     try:
-        dups = duplicates.find(doc_id, inv)
+        dups = duplicates.find(doc_id, inv, org_id)
         issues += duplicates.issues(dups)
     except Exception:  # noqa: BLE001
         log.exception("doc %s: duplicate check failed", doc_id)
@@ -138,6 +168,7 @@ def _layout_payload(doc_id: str, invoice: Invoice | None) -> dict | None:
 
 def process_document(doc_id: str, provider: str) -> None:
     meta = storage.update_meta(doc_id, status="processing", error=None)
+    org = db.get_org(meta.org_id) if meta.org_id else None
     try:
         md = storage.load_markdown(doc_id)
         # Documents processed before word positions were kept get them on re-extraction.
@@ -151,7 +182,8 @@ def process_document(doc_id: str, provider: str) -> None:
             if ex.layout is not None:
                 storage.save_layout(doc_id, ex.layout)
         log.info("doc %s: semantic parsing via %s", doc_id, provider)
-        invoice, info, confidence, run_id = extract_invoice(md, provider, doc_id, storage.load_ocr_quality(doc_id))
+        invoice, info, confidence, run_id = extract_invoice(md, provider, doc_id, storage.load_ocr_quality(doc_id),
+                                                            org.ico if org else None)
         storage.save_confidence(doc_id, confidence)
         storage.save_llm_output(doc_id, invoice)
         storage.save_draft(doc_id, invoice)
@@ -175,8 +207,12 @@ def process_document(doc_id: str, provider: str) -> None:
 # --- API ---------------------------------------------------------------------
 
 @app.get("/api/config")
-def get_config():
+def get_config(org: db.Org = Depends(auth.current_org)):
     return {
+        "providers": settings.providers,
+        # The company's contract covers sending the text to the cloud: the UI doesn't ask each time.
+        "cloud_consent": org.cloud_consent_at is not None,
+        "ollama_enabled": settings.ollama_enabled,
         "openai_enabled": settings.openai_enabled,
         "ollama_model": settings.ollama_model,
         "openai_model": settings.openai_model,
@@ -190,9 +226,9 @@ def get_config():
 
 
 @app.get("/api/documents")
-def list_documents():
+def list_documents(user: db.User = Depends(auth.current_user)):
     queue = processing_queue.snapshot()
-    metas = [summary.ensure(m) for m in storage.list_all()]
+    metas = [summary.ensure(m) for m in storage.list_all(user.org_id)]
     keys = {m.id: m.summary.duplicate_keys if m.summary else [] for m in metas}
     by_key = defaultdict(set)
     for doc_id, ks in keys.items():
@@ -208,10 +244,11 @@ def list_documents():
 @app.post("/api/documents", status_code=201)
 async def upload_document(
     file: UploadFile = File(...),
-    provider: str = Form("ollama"),
+    provider: str | None = Form(None),
     cloud_consent: bool = Form(False),
+    org: db.Org = Depends(auth.current_org),
 ):
-    _check_provider(provider, cloud_consent)
+    provider = _check_provider(provider, cloud_consent, org)
     ext = (file.filename or "").rsplit(".", 1)[-1].lower()
     ext = EXT_ALIASES.get(ext, ext)
     if ext not in MAGIC:
@@ -223,27 +260,28 @@ async def upload_document(
     if not content.startswith(MAGIC[ext]):
         raise HTTPException(415, "Obsah souboru neodpovídá jeho příponě")
 
-    meta = storage.create(file.filename or f"faktura.{ext}", ext, content)
+    meta = storage.create(file.filename or f"faktura.{ext}", ext, content, org_id=org.id)
     log.info("doc %s: uploaded (%s, %d B)", meta.id, ext, len(content))
     position = _queue(meta.id, provider)
     return {**storage.load_meta(meta.id).model_dump(mode="json"), "queue_position": position}
 
 
 class ExtractRequest(BaseModel):
-    provider: str = "ollama"
+    provider: str | None = None
     cloud_consent: bool = False
 
 
 @app.post("/api/documents/{doc_id}/extract", status_code=202)
-def reextract(doc_id: str, req: ExtractRequest):
-    _not_busy(_get_meta(doc_id))
-    _check_provider(req.provider, req.cloud_consent)
-    return {"status": "queued", "queue_position": _queue(doc_id, req.provider)}
+def reextract(doc_id: str, req: ExtractRequest, meta: storage.DocumentMeta = Depends(owned_meta),
+              org: db.Org = Depends(auth.current_org)):
+    _not_busy(meta)
+    provider = _check_provider(req.provider, req.cloud_consent, org)
+    return {"status": "queued", "queue_position": _queue(doc_id, provider)}
 
 
 @app.get("/api/documents/{doc_id}")
-def get_document(doc_id: str):
-    meta = _get_meta(doc_id)
+def get_document(doc_id: str, meta: storage.DocumentMeta = Depends(owned_meta),
+                 org: db.Org = Depends(auth.current_org)):
     draft = storage.load_draft(doc_id)
     approved = None
     if meta.status == "approved":
@@ -253,7 +291,7 @@ def get_document(doc_id: str):
         "meta": meta.model_dump(mode="json"),
         "queue_position": processing_queue.position(doc_id),
         "invoice": draft.model_dump(mode="json") if draft else None,
-        **(_review(doc_id, draft) if draft else {"issues": [], "duplicates": []}),
+        **(_review(doc_id, draft, org.id) if draft else {"issues": [], "duplicates": []}),
         "registry": (r.model_dump(mode="json") if (r := storage.load_registry(doc_id)) else None),
         "markdown": storage.load_markdown(doc_id),
         # Confidence describes the model output; the UI compares against it to drop badges on edited fields.
@@ -262,33 +300,32 @@ def get_document(doc_id: str):
         # Recognized values with their boxes and the box each field was read from.
         "layout": _layout_payload(doc_id, draft),
         "approved_at": approved.approved_at.isoformat() if approved else None,
-        "exports": _export_check(doc_id) if approved else None,
+        "exports": _export_check(doc_id, org) if approved else None,
     }
 
 
-def _export_check(doc_id: str) -> dict | None:
+def _export_check(doc_id: str, org: db.Org) -> dict | None:
     try:
-        return exports.check(doc_id)
+        return exports.check(doc_id, org)
     except Exception:  # noqa: BLE001 — opening the document must not fail on an export problem
         log.exception("doc %s: export check failed", doc_id)
         return None
 
 
 @app.post("/api/documents/{doc_id}/validate")
-def validate_draft(doc_id: str, data: dict[str, Any]):
+def validate_draft(doc_id: str, data: dict[str, Any], meta: storage.DocumentMeta = Depends(owned_meta)):
     """Live validation while the reviewer edits — never fails, returns issues."""
-    _get_meta(doc_id)
     try:
         inv = Invoice.model_validate(data)
     except ValidationError as e:
         return {"issues": _pydantic_issues(e), "duplicates": []}
-    return _review(doc_id, inv)
+    return _review(doc_id, inv, meta.org_id)
 
 
 @app.post("/api/documents/{doc_id}/verify")
-def verify_supplier(doc_id: str, data: dict[str, Any], force: bool = False):
+def verify_supplier(doc_id: str, data: dict[str, Any], force: bool = False,
+                    meta: storage.DocumentMeta = Depends(owned_meta)):
     """Check the supplier of the reviewed values in ARES and the VAT register."""
-    _get_meta(doc_id)
     if not settings.registry_enabled:
         raise HTTPException(409, "Ověření v registrech je vypnuto (REGISTRY_ENABLED=false)")
     try:
@@ -296,12 +333,11 @@ def verify_supplier(doc_id: str, data: dict[str, Any], force: bool = False):
     except ValidationError as e:
         return JSONResponse(status_code=422, content={"detail": _pydantic_issues(e)})
     rep = _verify(doc_id, inv, force)
-    return {"registry": rep.model_dump(mode="json") if rep else None, **_review(doc_id, inv)}
+    return {"registry": rep.model_dump(mode="json") if rep else None, **_review(doc_id, inv, meta.org_id)}
 
 
 @app.put("/api/documents/{doc_id}/draft")
-def save_draft(doc_id: str, data: dict[str, Any]):
-    meta = _get_meta(doc_id)
+def save_draft(doc_id: str, data: dict[str, Any], meta: storage.DocumentMeta = Depends(owned_meta)):
     if meta.status == "approved":
         raise HTTPException(409, "Dokument je již schválen")
     _not_busy(meta)
@@ -315,8 +351,8 @@ def save_draft(doc_id: str, data: dict[str, Any]):
 
 
 @app.post("/api/documents/{doc_id}/approve")
-def approve(doc_id: str, data: dict[str, Any], background: BackgroundTasks):
-    meta = _get_meta(doc_id)
+def approve(doc_id: str, data: dict[str, Any], background: BackgroundTasks,
+            meta: storage.DocumentMeta = Depends(owned_meta), user: db.User = Depends(auth.current_user)):
     _not_busy(meta)
     try:
         inv = Invoice.model_validate(data)
@@ -335,18 +371,17 @@ def approve(doc_id: str, data: dict[str, Any], background: BackgroundTasks):
     )
     storage.save_draft(doc_id, inv)
     storage.save_approved(env)
-    meta = storage.update_meta(doc_id, status="approved")
+    meta = storage.update_meta(doc_id, status="approved", approved_by=user.email)
     summary.refresh(doc_id)
-    log.info("doc %s: approved", doc_id)
+    log.info("doc %s: approved by user %s", doc_id, user.id)
     llm_output = storage.load_llm_output(doc_id)
     if meta.langsmith_run_id and llm_output:
         background.add_task(tracing.send_correction_feedback, meta.langsmith_run_id, llm_output, inv)
-    return {"ok": True, "warnings": _review(doc_id, inv)["issues"]}
+    return {"ok": True, "warnings": _review(doc_id, inv, meta.org_id)["issues"]}
 
 
 @app.post("/api/documents/{doc_id}/reopen")
-def reopen(doc_id: str):
-    meta = _get_meta(doc_id)
+def reopen(doc_id: str, meta: storage.DocumentMeta = Depends(owned_meta)):
     if meta.status != "approved":
         raise HTTPException(409, "Dokument není schválen")
     storage.update_meta(doc_id, status="parsed")
@@ -355,8 +390,7 @@ def reopen(doc_id: str):
 
 
 @app.get("/api/documents/{doc_id}/file")
-def get_file(doc_id: str):
-    meta = _get_meta(doc_id)
+def get_file(doc_id: str, meta: storage.DocumentMeta = Depends(owned_meta)):
     return FileResponse(
         storage.original_path(meta),
         media_type=MEDIA_TYPES[meta.ext],
@@ -366,9 +400,8 @@ def get_file(doc_id: str):
 
 
 @app.get("/api/documents/{doc_id}/pages/{page_no}")
-def get_page(doc_id: str, page_no: int):
+def get_page(doc_id: str, page_no: int, meta: storage.DocumentMeta = Depends(owned_meta)):
     """Page preview matching the layout boxes: rendered pages for PDFs, the original for images."""
-    meta = _get_meta(doc_id)
     if meta.ext == "pdf":
         path, media_type = storage.page_image_path(doc_id, page_no), "image/webp"
     else:
@@ -379,12 +412,12 @@ def get_page(doc_id: str, page_no: int):
 
 
 @app.get("/api/documents/{doc_id}/export")
-def export(doc_id: str, format: exports.Format = "json"):
-    meta = _get_meta(doc_id)
+def export(doc_id: str, format: exports.Format = "json", meta: storage.DocumentMeta = Depends(owned_meta),
+           org: db.Org = Depends(auth.current_org)):
     if meta.status != "approved":
         raise HTTPException(409, "Export je možný až po schválení")
     try:
-        data = exports.render(doc_id, format)
+        data = exports.render(doc_id, format, org)
     except ExportError as e:
         return JSONResponse(status_code=422, content={"detail": [i.model_dump() for i in e.issues]})
     exports.mark_exported([doc_id], format)
@@ -399,10 +432,10 @@ class BulkExportRequest(BaseModel):
 
 
 @app.post("/api/export")
-def export_many(req: BulkExportRequest):
-    """Approved documents as a zip (JSON, ISDOC) or one Pohoda dataPack."""
+def export_many(req: BulkExportRequest, org: db.Org = Depends(auth.current_org)):
+    """Approved documents of the company as a zip (JSON, ISDOC) or one Pohoda dataPack."""
     try:
-        data, name, media_type, skipped = exports.render_many(req.ids, req.format, req.skip_invalid)
+        data, name, media_type, skipped = exports.render_many(req.ids, req.format, org, req.skip_invalid)
     except exports.BulkExportError as e:
         return JSONResponse(status_code=422, content={"detail": e.problems})
     skipped_ids = {p["id"] for p in skipped}
@@ -412,8 +445,7 @@ def export_many(req: BulkExportRequest):
 
 
 @app.delete("/api/documents/{doc_id}", status_code=204)
-def delete_document(doc_id: str):
-    meta = _get_meta(doc_id)
+def delete_document(doc_id: str, meta: storage.DocumentMeta = Depends(owned_meta)):
     # A waiting job is dropped; a running one would write into the deleted folder.
     if meta.status in storage.BUSY and not processing_queue.cancel(doc_id) and processing_queue.position(doc_id) is not None:
         raise HTTPException(409, "Dokument se právě zpracovává")

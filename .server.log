@@ -581,3 +581,45 @@ INFO:     127.0.0.1:54982 - "GET /api/documents HTTP/1.1" 200 OK
 INFO:     127.0.0.1:54982 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
 INFO:     127.0.0.1:54982 - "GET /api/documents HTTP/1.1" 200 OK
 INFO:     127.0.0.1:47752 - "POST /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56126 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56126 - "GET /style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56142 - "GET /app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56142 - "GET /api/me HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:56142 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:57966 - "GET / HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57966 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57966 - "GET /app.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57966 - "GET /api/me HTTP/1.1" 404 Not Found
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [449067]
+INFO:     Started server process [2174695]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8010 (Press CTRL+C to quit)
+INFO:     127.0.0.1:42720 - "GET /login.html HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57212 - "GET / HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57212 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57212 - "GET /app.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57212 - "GET /api/me HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:57212 - "GET /login.html HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57212 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57212 - "GET /login.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37292 - "GET /login.html?token=wwuENdYT7zAbUmZf6IrBvnvG9Ws0IWbQWjF-lua8Lg8 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37292 - "GET /login.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37304 - "GET /style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32842 - "POST /api/auth/set-password HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32842 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32842 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:32842 - "GET /app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32842 - "GET /api/me HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32842 - "GET /api/config HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32842 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32856 - "GET /api/org/users HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55698 - "GET / HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:55698 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:55698 - "GET /app.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:55698 - "GET /api/me HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55698 - "GET /api/config HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55698 - "GET /api/documents HTTP/1.1" 200 OK

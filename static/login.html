@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Přihlášení – Vytěžování faktur</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <h1>Vytěžování faktur</h1>
+
+    <form id="login-form" class="login-form">
+      <div class="field">
+        <label for="login-email">E-mail</label>
+        <input id="login-email" name="email" type="email" autocomplete="username" required autofocus>
+      </div>
+      <div class="field">
+        <label for="login-password">Heslo</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn primary" type="submit">Přihlásit</button>
+      <p class="muted small">Zapomenuté heslo? Nový odkaz pro nastavení hesla vám vytvoří správce vaší firmy.</p>
+    </form>
+
+    <form id="password-form" class="login-form" hidden>
+      <p>Nastavte si heslo k účtu. Odkaz platí jednou.</p>
+      <div class="field">
+        <label for="new-password">Nové heslo (alespoň 10 znaků)</label>
+        <input id="new-password" name="password" type="password" autocomplete="new-password" minlength="10" required autofocus>
+      </div>
+      <div class="field">
+        <label for="new-password-again">Heslo znovu</label>
+        <input id="new-password-again" type="password" autocomplete="new-password" minlength="10" required>
+      </div>
+      <button class="btn primary" type="submit">Nastavit heslo a přihlásit</button>
+    </form>
+
+    <div id="login-error" class="alert error" role="alert" hidden></div>
+  </main>
+  <script src="login.js"></script>
+</body>
+</html>

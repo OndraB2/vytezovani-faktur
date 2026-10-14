@@ -1,6 +1,6 @@
-# Vytěžování faktur (lokální IDP s Human-in-the-Loop)
+# Vytěžování faktur (IDP s Human-in-the-Loop)
 
-Prototyp lokální aplikace, která z přijaté faktury (PDF, JPG, PNG) vytěží strukturovaná data, nechá je zkontrolovat a opravit člověkem vedle náhledu dokumentu a po schválení vygeneruje validní JSON.
+Webová aplikace pro klientské firmy: z přijaté faktury (PDF, JPG, PNG) vytěží strukturovaná data, nechá je zkontrolovat a opravit člověkem vedle náhledu dokumentu a po schválení vygeneruje validní JSON, ISDOC nebo Pohoda XML. Jedna instance slouží více firmám; každá vidí jen své dokumenty. Lze ji provozovat i lokálně pro jednu firmu (s Ollamou). Viz [Provoz pro klienty](#provoz-pro-klienty).
 
 ## Jak to funguje
 
@@ -43,9 +43,64 @@ Při prvním zpracování dokumentu Docling stáhne modely pro layout a OCR (~st
 .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010
 ```
 
-Otevřete <http://127.0.0.1:8010>. API dokumentace: <http://127.0.0.1:8010/api/docs>.
+Lokálně přes `http://` nastavte v `.env` `COOKIE_SECURE=false` (jinak prohlížeč přihlašovací cookie nepošle). Přihlášení je povinné i lokálně – firmu a uživatele založte příkazem (vypíše odkaz pro nastavení hesla):
 
-Aplikace běží jako jeden proces (fronta zpracování je v paměti) – nespouštějte ji s `--workers`. Po restartu se čekající lokální úlohy zařadí znovu; čekající cloudové úlohy skončí chybou a je třeba je spustit znovu (souhlas s odesláním platil pro dané spuštění).
+```bash
+PYTHONPATH=. .venv/bin/python scripts/manage.py create-org --name "Naše firma s.r.o." --ico 27082440 --admin vy@firma.cz
+```
+
+Pak otevřete vypsaný odkaz, nastavte heslo a jste v aplikaci (<http://127.0.0.1:8010>). API dokumentace je po přihlášení na <http://127.0.0.1:8010/api/docs>.
+
+Aplikace běží jako jeden proces (fronta zpracování je v paměti) – nespouštějte ji s `--workers`. Po restartu se čekající lokální úlohy zařadí znovu, cloudové jen u firem se souhlasem ze smlouvy; ostatní cloudové úlohy skončí chybou a je třeba je spustit znovu (souhlas s odesláním platil pro dané spuštění).
+
+## Provoz pro klienty
+
+Jedna sdílená instance na serveru, ke které se přihlašují uživatelé klientských firem.
+
+- **Firmy a uživatelé** jsou v `data/app.db` (SQLite). Každý dokument nese `org_id` své firmy; jediný kontrolní bod (`owned_meta` v `app/main.py`) vrací pro cizí dokument 404 a test `tests/test_tenancy.py` projde všechny routy s `{doc_id}`, takže nová routa bez kontroly neprojde. Duplicity, seznam i hromadný export jsou jen v rámci firmy.
+- **Přihlášení** e-mailem a heslem (Argon2), relace v HttpOnly cookie uložená v databázi (ne JWT: odhlášení, odebrání uživatele i reset hesla platí okamžitě). Bez přihlášení vrací každé `/api` volání 401 kromě přihlášení a nastavení hesla. Po 5 chybných pokusech za 15 minut je přihlášení k účtu z dané adresy dočasně blokované, po 30 chybných pokusech z jedné adresy (na jakékoli účty) celé přihlašování z ní; souběžná ověření hesla jsou omezená, aby nápor přihlášení nevyčerpal paměť serveru. Požadavky měnící data musí mít `Origin` aplikace (CSRF).
+- **Bez e-mailů:** pozvánku i zapomenuté heslo řeší jednorázový odkaz (platí 7 dní; nový odkaz zneplatní předchozí; token je za `#`, takže se nedostane do logů serveru), který vytvoří správce firmy v *Nastavení → Uživatelé* (nebo provozovatel přes `manage.py`) a pošle kolegovi sám.
+- **Role:** *správce* mění údaje firmy a spravuje uživatele, *uživatel* nahrává, kontroluje, schvaluje a exportuje. Kdo dokument schválil, se ukládá do `meta.json` (`approved_by`).
+- **Nastavení firmy** (v aplikaci): IČO, DIČ, název a adresa odběratele (tlačítko ARES je doplní), nastavení exportu do Pohody. Nahrazuje dřívější `OWN_*` a `POHODA_*` v `.env`.
+- **LLM:** na serveru bez GPU `OLLAMA_ENABLED=false` a `OPENAI_API_KEY`. Souhlas s odesláním textu do cloudu buď dá uživatel při nahrání, nebo ho provozovatel zaznamená u firmy podle smlouvy (`manage.py cloud-consent --org … on`) a aplikace se pak neptá.
+
+### Správa (provozovatel)
+
+```bash
+M="docker compose exec app python scripts/manage.py"   # lokálně: PYTHONPATH=. .venv/bin/python scripts/manage.py
+$M create-org --name "Klient s.r.o." --ico 12345679 --admin ucetni@klient.cz --cloud-consent
+$M add-user --org <id> --email kolega@klient.cz [--role admin]
+$M password-link --email ucetni@klient.cz      # zapomenuté heslo
+$M list-orgs                                   # firmy, uživatelé, počty dokumentů
+$M cloud-consent --org <id> on|off
+$M delete-org --org <id>                       # firma, uživatelé i všechny dokumenty (potvrzení názvem)
+$M migrate --org <id>                          # dokumenty z doby před firmami + OWN_*/POHODA_* z .env
+```
+
+### Nasazení (Docker + Caddy)
+
+Server v EU, např. 4 vCPU / 16 GB RAM (OCR na CPU ~15 s na stránku). DNS domény musí mířit na server.
+
+```bash
+cp .env.example .env    # DOMAIN=faktury.example.cz, OPENAI_API_KEY=…, OLLAMA_ENABLED=false, REGISTRY_ENABLED=true
+docker compose up -d --build
+docker compose exec app python scripts/manage.py create-org --name "…" --ico … --admin …
+```
+
+- Image (`Dockerfile`) má PyTorch pro CPU a při buildu stáhne modely Doclingu a EasyOCR, za běhu je offline (`HF_HUB_OFFLINE=1`). Běží jako neprivilegovaný uživatel, jeden proces.
+- Caddy (`Caddyfile`) vystaví HTTPS certifikát Let's Encrypt, přidá HSTS a omezí velikost požadavku; aplikace sama ven publikovaná není.
+- Data jsou ve volume `data` (`/data`: dokumenty + `app.db`).
+
+**Zálohy** (denně, např. cronem): konzistentní kopie databáze a pak šifrovaná záloha celého volume, třeba [restic](https://restic.net) do objektového úložiště:
+
+```bash
+docker compose exec app python scripts/manage.py backup-db /data/backup-app.db
+restic -r s3:… backup /var/lib/docker/volumes/<projekt>_data/_data
+```
+
+Obnova: zastavit `app`, vrátit obsah volume, `backup-app.db` přejmenovat na `app.db`, spustit.
+
+**Před spuštěním mimo kód:** smlouva o zpracování osobních údajů s každým klientem (faktury OSVČ obsahují osobní údaje), seznam subdodavatelů (hosting, OpenAI – ověřte podmínky API a uložení dat v EU, `OPENAI_BASE_URL`), podmínky použití (aplikace není archiv účetních dokladů, výstup je třeba zkontrolovat).
 
 ## Hromadné zpracování a kontrola
 
@@ -97,15 +152,15 @@ Výsledek se ukládá k dokumentu (`registry.json`) a u schválení i do exportu
 
 Schválený dokument jde stáhnout jako JSON, **ISDOC 6.0.2** nebo **Pohoda XML**; v seznamu lze vybrat víc schválených dokumentů a stáhnout je najednou (ISDOC a JSON jako zip, Pohoda jako jeden `dataPack`).
 
-- Údaje naší firmy (odběratel, `dataPack@ico`) se berou z `OWN_*` v `.env`, chybějící případně z ARES.
+- Údaje firmy-odběratele (`dataPack@ico`) se berou z *Nastavení firmy* v aplikaci.
 - Adresa dodavatele je ze sídla v ARES, jinak z vytěžené adresy.
 - DUZP chybí-li, použije se datum vystavení.
 - Rekapitulace DPH je zdrojem pravdy: když položky po sazbách nesedí na rekapitulaci, exportuje se jeden řádek za každou sazbu.
-- U dokumentu se zobrazí, co exportu brání (číslo, datum, celková částka, neurčitelná rekapitulace) a co je dobré vědět (neúplná adresa, chybějící OWN_ICO…).
+- U dokumentu se zobrazí, co exportu brání (číslo, datum, celková částka, neurčitelná rekapitulace) a co je dobré vědět (neúplná adresa, nevyplněné IČO firmy…).
 
 **ISDOC** odpovídá XSD `isdoc-invoice-6.0.2.xsd` (je v `tests/schemas/`, testy proti němu validují). Jde o nepodepsaný datový soubor pro import do účetnictví, ne o originální elektronický doklad dodavatele.
 
-**Pohoda** (`receivedInvoice`, dataPack 2.0, ve výchozím stavu Windows-1250, `POHODA_ENCODING=utf-8` volitelně) se importuje přes *Soubor → Datová komunikace → XML import/export*. Sazby se mapují na úrovně Pohody podle DUZP:
+**Pohoda** (`receivedInvoice`, dataPack 2.0, ve výchozím stavu Windows-1250, UTF-8 volitelně v Nastavení firmy) se importuje přes *Soubor → Datová komunikace → XML import/export*. Sazby se mapují na úrovně Pohody podle DUZP:
 
 | Období | základní (high) | snížená (low) | druhá snížená (third) |
 |---|---|---|---|
@@ -183,8 +238,9 @@ V `.env` nastavte `LANGSMITH_TRACING=true` a `LANGSMITH_API_KEY`. Pak:
 
 ## Bezpečnost
 
-- Server naslouchá pouze na `127.0.0.1`.
-- Výchozí zpracování je plně lokální (Docling + Ollama). Cloud vyžaduje klíč v `.env` i souhlas při každém spuštění.
+- Lokálně server naslouchá pouze na `127.0.0.1`; na serveru jen za Caddy s HTTPS.
+- Každé `/api` volání vyžaduje přihlášení a firma vidí jen své dokumenty (viz [Provoz pro klienty](#provoz-pro-klienty)). HTML stránky mají Content-Security-Policy (jen vlastní skripty).
+- Lokální zpracování (Docling + Ollama) data nikam neposílá. Cloud vyžaduje klíč v `.env` a souhlas – při spuštění, nebo zaznamenaný u firmy.
 - Dokumenty se ukládají do `data/` (práva `700`) pod náhodnými UUID, nikdy pod jménem od uživatele; složka není servírována staticky.
 - Logy obsahují jen ID dokumentů a stavy, nikoli obsah faktur.
 - Dokument lze kdykoli smazat (tlačítko „Smazat“ / `DELETE /api/documents/{id}`).
@@ -195,6 +251,9 @@ V `.env` nastavte `LANGSMITH_TRACING=true` a `LANGSMITH_API_KEY`. Pak:
 ```
 app/
   main.py           FastAPI – API endpointy a statické UI
+  auth.py           přihlášení, relace, kontrola přístupu k /api, CSRF
+  accounts.py       nastavení firmy a správa jejích uživatelů
+  db.py             SQLite: firmy, uživatelé, relace, odkazy pro heslo
   config.py         nastavení (.env)
   schema.py         Pydantic modely (Invoice, export, schéma pro LLM), čísla účtů
   extraction.py     Docling – layout + OCR → Markdown, pozice slov, náhledy stránek
@@ -210,7 +269,7 @@ app/
   export_pohoda.py  Pohoda XML (dataPack 2.0)
   exports.py        exporty jednoho i více dokumentů
   storage.py        lokální úložiště dokumentů
-static/             UI (HTML/CSS/JS, bez build kroku)
-scripts/            benchmark modelů, stažení schémat Pohody
+static/             UI (HTML/CSS/JS, bez build kroku), login.html
+scripts/            manage.py (firmy a uživatelé), benchmark modelů, stažení schémat Pohody
 tests/              unit a API testy, záznamy odpovědí registrů, XSD ISDOC
 ```

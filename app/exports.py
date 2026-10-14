@@ -1,7 +1,7 @@
 """Exports of approved invoices: the stored JSON, ISDOC and Pohoda XML; one or many at once.
 
-Generated on request from approved.json (and the stored registry report), never kept: the own
-company settings or the registry state may change after approval.
+Generated on request from approved.json (and the stored registry report), never kept: the client
+company's settings or the registry state may change after approval.
 """
 
 import io
@@ -11,9 +11,8 @@ from datetime import datetime
 from typing import Literal
 from urllib.parse import quote
 
-from . import export_isdoc, export_pohoda, storage
-from .accounting import ExportError, View, build_view
-from .config import settings
+from . import db, export_isdoc, export_pohoda, storage
+from .accounting import ExportError, View, build_view, own_company
 from .validation import Issue
 
 Format = Literal["json", "isdoc", "pohoda"]
@@ -40,33 +39,35 @@ def content_disposition(filename: str) -> str:
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
 
 
-def _view(doc_id: str) -> View:
+def _view(doc_id: str, org: db.Org | None) -> View:
     env = storage.load_approved(doc_id)
     if env is None:
         raise ExportError([Issue(field="status", level="error", message="Export je možný až po schválení")])
-    return build_view(env, storage.load_registry(doc_id))
+    return build_view(env, storage.load_registry(doc_id), own_company(org))
 
 
-def _pohoda(views: list[View]) -> bytes:
-    return export_pohoda.render(views, encoding=settings.pohoda_encoding, own_ico=settings.own_ico,
-                                items=settings.pohoda_items)
+def _pohoda(views: list[View], org: db.Org | None) -> bytes:
+    if org is None:
+        return export_pohoda.render(views)
+    return export_pohoda.render(views, encoding=org.pohoda_encoding, own_ico=org.ico, items=org.pohoda_items,
+                                accounting=org.pohoda_accounting, bank_account=org.pohoda_bank_account)
 
 
-def render(doc_id: str, fmt: Format) -> bytes:
-    """Raises ExportError when the invoice lacks what the format needs."""
+def render(doc_id: str, fmt: Format, org: db.Org | None) -> bytes:
+    """Raises ExportError when the invoice lacks what the format needs. `org` owns the document."""
     if fmt == "json":
         return storage.approved_path(doc_id).read_bytes()
-    view = _view(doc_id)
-    return export_isdoc.render(view) if fmt == "isdoc" else _pohoda([view])
+    view = _view(doc_id, org)
+    return export_isdoc.render(view) if fmt == "isdoc" else _pohoda([view], org)
 
 
-def check(doc_id: str) -> dict[str, dict]:
+def check(doc_id: str, org: db.Org | None) -> dict[str, dict]:
     """Per XML format: what blocks the export (errors) and what the reviewer should know (warnings)."""
     out = {}
     for fmt in ("isdoc", "pohoda"):
         try:
-            view = _view(doc_id)
-            export_isdoc.render(view) if fmt == "isdoc" else _pohoda([view])
+            view = _view(doc_id, org)
+            export_isdoc.render(view) if fmt == "isdoc" else _pohoda([view], org)
             out[fmt] = {"errors": [], "warnings": [i.model_dump() for i in view.warnings]}
         except ExportError as e:
             out[fmt] = {"errors": [i.model_dump() for i in e.issues], "warnings": []}
@@ -86,29 +87,31 @@ def _unique(stem: str, ext: str, taken: set[str]) -> str:
     return candidate
 
 
-def render_many(ids: list[str], fmt: Format, skip_invalid: bool = False) -> tuple[bytes, str, str, list[dict]]:
-    """A zip of files (JSON, ISDOC) or one Pohoda dataPack. Returns (content, filename, media type,
-    skipped documents); raises BulkExportError listing the problems unless skip_invalid."""
+def render_many(ids: list[str], fmt: Format, org: db.Org,
+                skip_invalid: bool = False) -> tuple[bytes, str, str, list[dict]]:
+    """A zip of files (JSON, ISDOC) or one Pohoda dataPack of the company's documents. Returns
+    (content, filename, media type, skipped documents); raises BulkExportError listing the problems
+    unless skip_invalid. Another company's document is reported as not found, like a missing one."""
     ids = list(dict.fromkeys(ids))
     ok: list[tuple[storage.DocumentMeta, View | None]] = []
     problems = []
     for doc_id in ids:
-        if not storage.exists(doc_id):
+        meta = storage.load_meta(doc_id) if storage.exists(doc_id) else None
+        if meta is None or meta.org_id != org.id:
             problems.append({"id": doc_id, "source_filename": None, "message": "Dokument nenalezen"})
             continue
-        meta = storage.load_meta(doc_id)
         if meta.status != "approved":
             problems.append({"id": doc_id, "source_filename": meta.source_filename, "message": "Dokument není schválen"})
             continue
         try:
-            ok.append((meta, None if fmt == "json" else _view(doc_id)))
+            ok.append((meta, None if fmt == "json" else _view(doc_id, org)))
         except ExportError as e:
             problems.append({"id": doc_id, "source_filename": meta.source_filename, "message": str(e)})
     if problems and (not skip_invalid or not ok):
         raise BulkExportError(problems)
     stamp = f"{datetime.now():%Y%m%d-%H%M}"
     if fmt == "pohoda":
-        return _pohoda([v for _, v in ok]), f"pohoda-prijate-faktury-{stamp}.xml", MEDIA_TYPES[fmt], problems
+        return _pohoda([v for _, v in ok], org), f"pohoda-prijate-faktury-{stamp}.xml", MEDIA_TYPES[fmt], problems
     buf, taken = io.BytesIO(), set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for meta, view in ok:

@@ -24,7 +24,7 @@ from pathlib import Path
 
 from langsmith import tracing_context
 
-from app import storage
+from app import db, storage
 from app.confidence import build_report, level, model_probabilities
 from app.llm import ExtractionError, GroqProvider, OllamaProvider, OpenAIProvider, postprocess
 from app.schema import LIST_FIELDS, ExportEnvelope, Invoice
@@ -38,7 +38,7 @@ CORRECTIONS = Path(__file__).with_name("benchmark_corrections.json")
 def ground_truth() -> list[tuple[str, str, Invoice, set[str]]]:
     """Latest approved version per source file (skipping the generated sample), with the keys it knows."""
     latest: dict[str, tuple] = {}
-    for m in storage.list_all():
+    for m in storage.list_every():
         if m.status != "approved" or m.source_filename.startswith("sample_invoice"):
             continue
         raw = json.loads(storage.approved_path(m.id).read_text("utf-8"))
@@ -144,7 +144,9 @@ def main(specs: list[str], dump: Path | None = None) -> None:
                 print(f"   {name:28} SELHALO: {e}", flush=True)
                 continue
             secs.append(time.time() - t0)
-            raw.invoice = postprocess(raw.invoice, md)  # as in production
+            org_id = storage.load_meta(doc_id).org_id
+            org = db.get_org(org_id) if org_id else None
+            raw.invoice = postprocess(raw.invoice, md, org.ico if org else None)  # as in production
             if dump:
                 out = dump / re.sub(r"[^\w.-]+", "_", spec)
                 out.mkdir(parents=True, exist_ok=True)

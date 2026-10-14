@@ -9,6 +9,7 @@ httpx
 openai
 langsmith          # volitelný monitoring (opt-in)
 python-dotenv
+argon2-cffi        # hesla uživatelů
 pytest
 lxml               # testy: validace exportu ISDOC proti XSD
 reportlab

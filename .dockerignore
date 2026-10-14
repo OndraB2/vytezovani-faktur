@@ -1,0 +1,9 @@
+.venv
+.git
+.env
+data
+tests/fixtures
+**/__pycache__
+.pytest_cache
+.playwright-cli
+.server.log

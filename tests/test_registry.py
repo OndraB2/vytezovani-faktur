@@ -250,9 +250,9 @@ def test_processing_verifies_when_enabled(data_dir, registers, monkeypatch):
     from helpers import PDF
 
     monkeypatch.setattr(settings, "registry_enabled", True)
-    monkeypatch.setattr(main, "extract_invoice", lambda md, provider, doc_id, ocr: (
+    monkeypatch.setattr(main, "extract_invoice", lambda md, provider, doc_id, ocr, own_ico: (
         asseco(), ExtractionInfo(provider="ollama", model="m"), ConfidenceReport(), None))
-    doc_id = storage.create("a.pdf", "pdf", PDF).id
+    doc_id = storage.create("a.pdf", "pdf", PDF, org_id="org").id
     storage.save_markdown(doc_id, "text")
     storage.save_layout(doc_id, main.layout.Layout(pages=[], lines=[]))
     main.process_document(doc_id, "ollama")

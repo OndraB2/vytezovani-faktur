@@ -1,0 +1,9 @@
+# HTTPS certificate from Let's Encrypt for DOMAIN (its DNS must point to this server).
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size {$MAX_BODY}
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy app:8000
+}

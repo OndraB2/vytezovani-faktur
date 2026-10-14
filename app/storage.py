@@ -44,6 +44,7 @@ class DocSummary(BaseModel):
 
 class DocumentMeta(BaseModel):
     id: str
+    org_id: str | None = None  # the client company; documents from before companies have none until migrated
     source_filename: str
     ext: str
     status: Status = "uploaded"
@@ -52,6 +53,7 @@ class DocumentMeta(BaseModel):
     langsmith_run_id: str | None = None
     pending_provider: str | None = None  # provider of the queued job, to re-queue it after a restart
     exports: dict[str, datetime] = {}  # format -> last successful download
+    approved_by: str | None = None  # e-mail of the user who approved
     summary: DocSummary | None = None
     created_at: datetime
 
@@ -69,13 +71,13 @@ def _write_json(path: Path, data: str) -> None:
     tmp.replace(path)
 
 
-def create(source_filename: str, ext: str, content: bytes) -> DocumentMeta:
+def create(source_filename: str, ext: str, content: bytes, *, org_id: str) -> DocumentMeta:
     doc_id = str(uuid.uuid4())
     d = _dir(doc_id)
     d.mkdir(parents=True, mode=0o700)
     (d / f"original.{ext}").write_bytes(content)
     meta = DocumentMeta(
-        id=doc_id, source_filename=source_filename, ext=ext,
+        id=doc_id, org_id=org_id, source_filename=source_filename, ext=ext,
         created_at=datetime.now(timezone.utc),
     )
     save_meta(meta)
@@ -211,7 +213,13 @@ def load_approved(doc_id: str) -> ExportEnvelope | None:
     return ExportEnvelope.model_validate_json(p.read_text("utf-8")) if p.is_file() else None
 
 
-def list_all() -> list[DocumentMeta]:
+def list_all(org_id: str) -> list[DocumentMeta]:
+    """Documents of one client company, newest first."""
+    return [m for m in list_every() if m.org_id == org_id]
+
+
+def list_every() -> list[DocumentMeta]:
+    """Documents of all companies — only for the operator's own work (restart, migration), never a client."""
     if not settings.data_dir.is_dir():
         return []
     metas = []
