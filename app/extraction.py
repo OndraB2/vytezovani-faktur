@@ -49,8 +49,6 @@ def _converter(device: str):
         ),
         accelerator_options=AcceleratorOptions(device=device),
         generate_parsed_pages=True,  # keep the text cells with their boxes
-        generate_page_images=True,
-        images_scale=PAGE_IMAGE_SCALE,
     )
     return DocumentConverter(
         format_options={
@@ -123,13 +121,21 @@ def _page_tokens(page) -> list[tuple[str, Box]]:
     return tokens
 
 
-def _page_image(page):
-    im = page.image
-    if im is None:
-        return None
-    im = im.convert("RGB")
-    im.thumbnail((PAGE_IMAGE_MAX_PX, PAGE_IMAGE_MAX_PX))
-    return im
+def _page_images(path: Path, page_nos) -> dict:
+    """Previews rendered by PDFium. Docling's own renderer (docling-parse) drops glyphs of some
+    embedded font subsets, e.g. digits of Arial, though its text layer reads them correctly."""
+    import pypdfium2 as pdfium
+
+    images = {}
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        for page_no in page_nos:
+            im = pdf[page_no - 1].render(scale=PAGE_IMAGE_SCALE).to_pil().convert("RGB")
+            im.thumbnail((PAGE_IMAGE_MAX_PX, PAGE_IMAGE_MAX_PX))
+            images[page_no] = im
+    finally:
+        pdf.close()
+    return images
 
 
 def extract_document(path: Path) -> Extracted:
@@ -144,7 +150,7 @@ def extract_document(path: Path) -> Extracted:
         ex.layout = build_layout((p.page_no, p.size.width, p.size.height, _page_tokens(p)) for p in pages)
         # Uploaded images are previewed as they are; Docling's rendering would only upscale them.
         if path.suffix.lower() == ".pdf":
-            ex.page_images = {p.page_no: im for p in pages if (im := _page_image(p)) is not None}
+            ex.page_images = _page_images(path, [p.page_no for p in pages])
     except Exception:  # noqa: BLE001 — highlighting is optional; the extraction must not fail on it
         log.exception("layout extraction failed")
         ex.layout, ex.page_images = None, {}

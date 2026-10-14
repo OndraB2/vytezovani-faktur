@@ -8,7 +8,7 @@ from app.schema import (
 )
 from app.validation import account_checksum_ok, iban_checksum_ok, ico_checksum_ok, validate_invoice
 from app.llm import (
-    clean_vat_breakdown, drop_rounding_items, fill_document_vat_rate, fill_variable_symbol, swap_parties,
+    clean_vat_breakdown, complete_item_names, drop_rounding_items, fill_document_vat_rate, fill_variable_symbol, swap_parties,
 )
 from helpers import llm_invoice
 
@@ -469,3 +469,30 @@ def test_parties_swapped_when_model_took_us_for_supplier(monkeypatch):
     assert (out.supplier_ico, out.supplier_name, out.buyer_ico, out.buyer_name) == \
         ("12345679", "Dodavatel", "27082440", "My s.r.o.")
     assert swap_parties(valid_invoice(buyer_ico="27082440")).supplier_ico == "12345679"
+
+
+def test_item_name_completed_from_text():
+    md = ("## Fakturujeme Vám\n\n"
+          "- Letenka Easyjet Praha-Manchester na termín 29.01. 2024 pro cestující Jana Nová ·\n"
+          "- Letenka Ryanair Manchester-Praha na termín 31.01. 2024 pro cestující Jana Nová ·\n")
+    inv = valid_invoice(line_items=[{"name": "Letenka Easyjet Praha-Manchester", "total": "4717"},
+                                    {"name": "Letenka Ryanair Manchester-Praha 31.01.2024", "total": "2050"}])
+    assert [li.name for li in complete_item_names(inv, md).line_items] == [
+        "Letenka Easyjet Praha-Manchester na termín 29.01. 2024 pro cestující Jana Nová",
+        "Letenka Ryanair Manchester-Praha na termín 31.01. 2024 pro cestující Jana Nová",
+    ]
+    table = "| Popis | Cena |\n|---|---|\n| Malování zdi včetně penetrace | 1 000,00 |\n"
+    one = valid_invoice(line_items=[{"name": "Malování zdi", "total": "1000"}])
+    assert complete_item_names(one, table).line_items[0].name == "Malování zdi včetně penetrace"
+
+
+def test_item_name_kept_when_text_is_not_just_its_description():
+    def name(item_names, md):
+        inv = valid_invoice(line_items=[{"name": n, "total": "1"} for n in item_names])
+        return complete_item_names(inv, md).line_items[0].name
+
+    assert name(["Malování zdi"], "Malování zdi 2 ks 1 000,00 Kč") == "Malování zdi"  # whole row with amounts
+    assert name(["Školení personálu", "Nový monitor"], "Školení personálu Nový monitor") == "Školení personálu"
+    assert name(["Malování zdi"], "Malování zdi bílou\nMalování zdi modrou") == "Malování zdi"  # ambiguous
+    assert name(["Oprava"], "Oprava střechy") == "Oprava"  # one word says too little
+    assert name(["Malování zdi"], "Malování") == "Malování zdi"

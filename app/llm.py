@@ -113,6 +113,7 @@ class OpenAIProvider:
     supports_logprobs = True
     # Reasoning models (e.g. gpt-6-sol) reject logprobs; remember them to avoid a failing call each time.
     _no_logprobs: set[str] = set()
+    extra_params: dict = {}
 
     def __init__(self, model: str | None = None):
         if not settings.openai_enabled:
@@ -132,6 +133,7 @@ class OpenAIProvider:
                 {"role": "user", "content": _user_prompt(markdown)},
             ],
             response_format=InvoiceLLM,
+            **self.extra_params,
             **({"logprobs": True} if logprobs else {}),
         )
 
@@ -167,6 +169,9 @@ class GroqProvider(OpenAIProvider):
 
     name = "groq"
     supports_logprobs = False
+    # gpt-oss reasons first (1–3k tokens on a one-page invoice); under Groq's default limit the JSON
+    # was often cut off and rejected as "Failed to validate JSON".
+    extra_params = {"max_completion_tokens": 8192}
 
     def __init__(self, model: str | None = None):
         if not settings.groq_enabled:
@@ -280,6 +285,50 @@ def fill_variable_symbol(invoice: Invoice, markdown: str) -> Invoice:
     return invoice.model_copy(update={"variable_symbol": digits})
 
 
+_LIST_MARKER_RE = re.compile(r"^\s*(?:[-*•]\s+|#+\s+)")
+_AMOUNT_RE = re.compile(r"\d[.,]\d{2}(?![.\d])")  # "4 717,00", not the date "29.01. 2024"
+_MAX_ITEM_NAME = 300
+
+
+def _text_segments(markdown: str) -> set[str]:
+    """Lines of the text and cells of its tables, without list markers and trailing bullets."""
+    out = set()
+    for line in markdown.splitlines():
+        for cell in line.split("|") if line.lstrip().startswith("|") else [line]:
+            if s := _LIST_MARKER_RE.sub("", cell).strip(" \t·•"):
+                out.add(s)
+    return out
+
+
+def _compact(s: str) -> str:
+    return re.sub(r"\s+", "", s).casefold()
+
+
+def complete_item_names(invoice: Invoice, markdown: str) -> Invoice:
+    """Small models cut a description to its first line ("Letenka Praha-Manchester" without "na termín
+    29.01. 2024 pro cestující …"); told in the prompt to keep it whole, they glued other rows and VAT
+    notes into it instead. So the name is completed from the text: the one line or table cell that
+    starts with the name and holds all its words in order — unless it also has an amount or another
+    item's name, i.e. it is the whole row or several rows."""
+    segments = _text_segments(markdown)
+    items, changed = [], False
+    for li in invoice.line_items:
+        words = li.name.split()
+        others = [_compact(o.name) for o in invoice.line_items if o.name and _compact(o.name) != _compact(li.name)]
+        found = set()
+        if len(words) >= 2:
+            pattern = re.compile(".*?".join(re.escape(_compact(w)) for w in words))
+            found = {
+                s for s in segments
+                if len(_compact(li.name)) < len(_compact(s)) <= _MAX_ITEM_NAME and pattern.match(_compact(s))
+                and not _AMOUNT_RE.search(s) and not any(o in _compact(s) for o in others)
+            }
+        if len(found) == 1:
+            li, changed = li.model_copy(update={"name": " ".join(found.pop().split())}), True
+        items.append(li)
+    return invoice.model_copy(update={"line_items": items}) if changed else invoice
+
+
 _PARTY_FIELDS = ("name", "ico", "dic")
 
 
@@ -296,7 +345,7 @@ def swap_parties(invoice: Invoice) -> Invoice:
 
 def postprocess(invoice: Invoice, markdown: str) -> Invoice:
     """Deterministic fixes after the model, kept out of the prompt (wording there hurt dates)."""
-    invoice = drop_rounding_items(clean_vat_breakdown(swap_parties(invoice)))
+    invoice = complete_item_names(drop_rounding_items(clean_vat_breakdown(swap_parties(invoice))), markdown)
     return fill_variable_symbol(fill_document_vat_rate(invoice, markdown), markdown)
 
 

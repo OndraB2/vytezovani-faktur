@@ -101,3 +101,483 @@ INFO:     127.0.0.1:58326 - "GET /api/documents HTTP/1.1" 200 OK
 INFO:     127.0.0.1:46720 - "POST /api/documents/9f588d8a-c79b-4f17-8c05-15fac9978f3c/validate HTTP/1.1" 200 OK
 INFO:     127.0.0.1:43934 - "POST /api/documents/9f588d8a-c79b-4f17-8c05-15fac9978f3c/validate HTTP/1.1" 200 OK
 INFO:     127.0.0.1:50172 - "POST /api/documents/9f588d8a-c79b-4f17-8c05-15fac9978f3c/validate HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [26049]
+INFO:     Started server process [270916]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8010 (Press CTRL+C to quit)
+INFO:     127.0.0.1:43392 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43398 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38156 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38156 - "GET /style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38172 - "GET /app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38172 - "GET /api/config HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38172 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38172 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:38172 - "GET /api/docs HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38172 - "GET /openapi.json HTTP/1.1" 200 OK
+2026-10-14 08:42:47,471 INFO invoices: doc 0203dd6e-0185-4906-949d-edee2fc4b729: uploaded (pdf, 172613 B)
+INFO:     127.0.0.1:34772 - "POST /api/documents HTTP/1.1" 201 Created
+2026-10-14 08:42:47,474 INFO invoices: doc 0203dd6e-0185-4906-949d-edee2fc4b729: running layout/OCR extraction
+INFO:     127.0.0.1:34772 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34772 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34772 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729/file HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34772 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+2026-10-14 08:42:54,613 INFO docling.datamodel.document: detected formats: [<InputFormat.PDF: 'pdf'>]
+2026-10-14 08:42:54,882 INFO docling.document_converter: Going to convert document batch...
+2026-10-14 08:42:54,883 INFO docling.document_converter: Initializing pipeline for StandardPdfPipeline with options hash 5583b9b2ca5b78dc8934becf26330e62
+2026-10-14 08:42:54,892 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 08:42:54,896 INFO docling.models.factories: Registered picture descriptions: ['picture_description_vlm_engine', 'vlm', 'api']
+2026-10-14 08:42:54,904 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 08:42:54,923 INFO docling.models.factories: Registered ocr engines: ['auto', 'easyocr', 'kserve_v2_ocr', 'nemotron-ocr', 'ocrmac', 'rapidocr', 'tesserocr', 'tesseract']
+INFO:     127.0.0.1:34796 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 08:42:57,334 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+INFO:     127.0.0.1:34782 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 08:42:59,511 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+INFO:     127.0.0.1:34782 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+2026-10-14 08:42:59,519 INFO docling.models.factories: Registered layout engines: ['layout_object_detection', 'docling_layout_default', 'docling_experimental_table_crops_layout']
+2026-10-14 08:43:00,022 INFO docling.models.inference_engines.object_detection.transformers_engine: Initializing Transformers object-detection engine
+2026-10-14 08:43:00,022 INFO docling.models.inference_engines.common.hf_vision_base: Downloading object-detection model from HuggingFace: docling-project/docling-layout-heron@main
+2026-10-14 08:43:00,022 INFO docling.models.utils.hf_model_download: Fetching model docling-project/docling-layout-heron (revision: main)...
+2026-10-14 08:43:00,313 INFO httpx: HTTP Request: GET https://huggingface.co/api/agent-harnesses "HTTP/1.1 200 OK"
+2026-10-14 08:43:00,459 INFO httpx: HTTP Request: GET https://huggingface.co/api/models/docling-project/docling-layout-heron/revision/main "HTTP/1.1 200 OK"
+2026-10-14 08:43:00,471 INFO docling.models.utils.hf_model_download: Model docling-project/docling-layout-heron already cached at /home/ondejbill/.cache/huggingface/hub/models--docling-project--docling-layout-heron/snapshots/8f39ad3c0b4c58e9c2d2c84a38465abf757272d8
+2026-10-14 08:43:00,472 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+Loading weights:   0%|          | 0/770 [00:00<?, ?it/s]Loading weights:  59%|█████▊    | 451/770 [00:00<00:00, 4461.50it/s]Loading weights: 100%|██████████| 770/770 [00:00<00:00, 5149.97it/s]
+INFO:     127.0.0.1:47604 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 08:43:01,649 INFO docling.models.inference_engines.object_detection.transformers_engine: Transformers engine ready (device=cuda:0, dtype=torch.float32)
+2026-10-14 08:43:01,657 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 08:43:01,663 INFO docling.models.factories: Registered table structure engines: ['docling_tableformer', 'docling_tableformer_v2', 'granite_vision_table']
+2026-10-14 08:43:01,663 INFO docling.models.utils.hf_model_download: Fetching model docling-project/docling-models (revision: v2.3.0)...
+2026-10-14 08:43:01,811 INFO httpx: HTTP Request: GET https://huggingface.co/api/models/docling-project/docling-models/revision/v2.3.0 "HTTP/1.1 200 OK"
+2026-10-14 08:43:01,824 INFO docling.models.utils.hf_model_download: Model docling-project/docling-models already cached at /home/ondejbill/.cache/huggingface/hub/models--docling-project--docling-models/snapshots/fc0f2d45e2218ea24bce5045f58a389aed16dc23
+2026-10-14 08:43:01,862 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+2026-10-14 08:43:02,436 INFO docling.pipeline.base_pipeline: Processing document original.pdf
+INFO:     127.0.0.1:34782 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+[W1014 08:43:04.543114185 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 55771136, total: 3953721344).
+[W1014 08:43:04.594842385 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 41091072, total: 3953721344).
+[W1014 08:43:04.618909180 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 41091072, total: 3953721344).
+[W1014 08:43:04.635334936 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 41091072, total: 3953721344).
+[W1014 08:43:04.652341370 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 41091072, total: 3953721344).
+[W1014 08:43:04.669334372 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 41091072, total: 3953721344).
+[W1014 08:43:04.684288812 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 41091072, total: 3953721344).
+[W1014 08:43:04.699310134 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 41091072, total: 3953721344).
+[W1014 08:43:04.714386155 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 41091072, total: 3953721344).
+[W1014 08:43:04.728355052 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 41091072, total: 3953721344).
+INFO:     127.0.0.1:34782 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+2026-10-14 08:43:07,115 INFO docling.document_converter: Finished converting document original.pdf in 12.50 sec.
+2026-10-14 08:43:07,293 INFO invoices: doc 0203dd6e-0185-4906-949d-edee2fc4b729: semantic parsing via groq
+INFO:     127.0.0.1:33050 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+2026-10-14 08:43:11,732 INFO httpx2: HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 400 Bad Request"
+2026-10-14 08:43:11,751 INFO invoices: doc 0203dd6e-0185-4906-949d-edee2fc4b729: failed
+INFO:     127.0.0.1:33060 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34782 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33060 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43856 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729/pages/1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53386 - "GET / HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:53386 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:53386 - "GET /app.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:53386 - "GET /api/config HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53386 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53386 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53386 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53398 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729/pages/1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42032 - "GET / HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:42032 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:42042 - "GET /app.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:42042 - "GET /api/config HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 08:44:26,996 INFO invoices: doc 8f835ce8-25c2-44d2-83a5-8e02a1aea42b: uploaded (pdf, 172613 B)
+INFO:     127.0.0.1:42042 - "POST /api/documents HTTP/1.1" 201 Created
+2026-10-14 08:44:27,001 INFO invoices: doc 8f835ce8-25c2-44d2-83a5-8e02a1aea42b: running layout/OCR extraction
+2026-10-14 08:44:27,004 INFO docling.datamodel.document: detected formats: [<InputFormat.PDF: 'pdf'>]
+2026-10-14 08:44:27,094 INFO docling.document_converter: Going to convert document batch...
+2026-10-14 08:44:27,094 INFO docling.pipeline.base_pipeline: Processing document original.pdf
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/file HTTP/1.1" 200 OK
+[W1014 08:44:27.258869082 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 80347136, total: 3953721344).
+[W1014 08:44:27.339369924 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 86638592, total: 3953721344).
+[W1014 08:44:27.355177087 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 86638592, total: 3953721344).
+[W1014 08:44:27.370379895 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 86638592, total: 3953721344).
+[W1014 08:44:27.385497685 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 86638592, total: 3953721344).
+[W1014 08:44:27.400560676 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 86638592, total: 3953721344).
+[W1014 08:44:27.416218946 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 86638592, total: 3953721344).
+[W1014 08:44:27.431393010 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 86638592, total: 3953721344).
+[W1014 08:44:27.446230155 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 86638592, total: 3953721344).
+[W1014 08:44:27.464055978 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 86638592, total: 3953721344).
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+2026-10-14 08:44:30,530 INFO docling.document_converter: Finished converting document original.pdf in 3.53 sec.
+2026-10-14 08:44:30,669 INFO invoices: doc 8f835ce8-25c2-44d2-83a5-8e02a1aea42b: semantic parsing via ollama
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/pages/1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/file HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39142 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42042 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34758 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34760 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41962 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34744 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41970 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41970 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+2026-10-14 08:45:17,878 INFO httpx: HTTP Request: POST http://localhost:11434/api/chat "HTTP/1.1 200 OK"
+2026-10-14 08:45:17,892 INFO invoices: doc 8f835ce8-25c2-44d2-83a5-8e02a1aea42b: parsed
+INFO:     127.0.0.1:41970 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41970 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41970 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55256 - "POST /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34370 - "POST /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37978 - "POST /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37978 - "POST /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37978 - "POST /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35226 - "GET /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/file HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53850 - "POST /api/documents/8f835ce8-25c2-44d2-83a5-8e02a1aea42b/validate HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [270916]
+INFO:     Started server process [311983]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8010 (Press CTRL+C to quit)
+INFO:     127.0.0.1:55422 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55434 - "GET / HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [311983]
+INFO:     Started server process [314880]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8010 (Press CTRL+C to quit)
+INFO:     127.0.0.1:49640 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49650 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49654 - "GET / HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:49654 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:49666 - "GET /app.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:49666 - "GET /api/config HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49666 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 08:54:55,624 INFO invoices: doc 6669815f-3813-49c5-8847-bc36bd59f938: uploaded (pdf, 172613 B)
+INFO:     127.0.0.1:45410 - "POST /api/documents HTTP/1.1" 201 Created
+2026-10-14 08:54:55,629 INFO invoices: doc 6669815f-3813-49c5-8847-bc36bd59f938: running layout/OCR extraction
+INFO:     127.0.0.1:45410 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938/file HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 08:54:58,422 INFO docling.datamodel.document: detected formats: [<InputFormat.PDF: 'pdf'>]
+2026-10-14 08:54:58,504 INFO docling.document_converter: Going to convert document batch...
+2026-10-14 08:54:58,504 INFO docling.document_converter: Initializing pipeline for StandardPdfPipeline with options hash 1c9c6569e9c000840258207db7ea502d
+2026-10-14 08:54:58,509 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 08:54:58,510 INFO docling.models.factories: Registered picture descriptions: ['picture_description_vlm_engine', 'vlm', 'api']
+2026-10-14 08:54:58,516 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 08:54:58,523 INFO docling.models.factories: Registered ocr engines: ['auto', 'easyocr', 'kserve_v2_ocr', 'nemotron-ocr', 'ocrmac', 'rapidocr', 'tesserocr', 'tesseract']
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+2026-10-14 08:54:59,669 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+INFO:     127.0.0.1:45410 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+2026-10-14 08:55:01,292 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 08:55:01,294 INFO docling.models.factories: Registered layout engines: ['layout_object_detection', 'docling_layout_default', 'docling_experimental_table_crops_layout']
+2026-10-14 08:55:01,599 INFO docling.models.inference_engines.object_detection.transformers_engine: Initializing Transformers object-detection engine
+2026-10-14 08:55:01,599 INFO docling.models.inference_engines.common.hf_vision_base: Downloading object-detection model from HuggingFace: docling-project/docling-layout-heron@main
+2026-10-14 08:55:01,599 INFO docling.models.utils.hf_model_download: Fetching model docling-project/docling-layout-heron (revision: main)...
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+2026-10-14 08:55:01,859 INFO httpx: HTTP Request: GET https://huggingface.co/api/models/docling-project/docling-layout-heron/revision/main "HTTP/1.1 200 OK"
+2026-10-14 08:55:01,864 INFO docling.models.utils.hf_model_download: Model docling-project/docling-layout-heron already cached at /home/ondejbill/.cache/huggingface/hub/models--docling-project--docling-layout-heron/snapshots/8f39ad3c0b4c58e9c2d2c84a38465abf757272d8
+2026-10-14 08:55:01,864 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+INFO:     127.0.0.1:45410 - "GET /api/documents HTTP/1.1" 200 OK
+Loading weights:   0%|          | 0/770 [00:00<?, ?it/s]Loading weights: 100%|██████████| 770/770 [00:00<00:00, 8672.25it/s]
+2026-10-14 08:55:02,400 INFO docling.models.inference_engines.object_detection.transformers_engine: Transformers engine ready (device=cuda:0, dtype=torch.float32)
+2026-10-14 08:55:02,405 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 08:55:02,407 INFO docling.models.factories: Registered table structure engines: ['docling_tableformer', 'docling_tableformer_v2', 'granite_vision_table']
+2026-10-14 08:55:02,407 INFO docling.models.utils.hf_model_download: Fetching model docling-project/docling-models (revision: v2.3.0)...
+2026-10-14 08:55:02,548 INFO httpx: HTTP Request: GET https://huggingface.co/api/models/docling-project/docling-models/revision/v2.3.0 "HTTP/1.1 200 OK"
+2026-10-14 08:55:02,558 INFO docling.models.utils.hf_model_download: Model docling-project/docling-models already cached at /home/ondejbill/.cache/huggingface/hub/models--docling-project--docling-models/snapshots/fc0f2d45e2218ea24bce5045f58a389aed16dc23
+2026-10-14 08:55:02,563 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+2026-10-14 08:55:02,856 INFO docling.pipeline.base_pipeline: Processing document original.pdf
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+[W1014 08:55:03.247046400 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 76677120, total: 3953721344).
+[W1014 08:55:03.311490416 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 82968576, total: 3953721344).
+[W1014 08:55:03.330190312 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 82968576, total: 3953721344).
+[W1014 08:55:03.349193407 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 82968576, total: 3953721344).
+[W1014 08:55:03.368192783 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 82968576, total: 3953721344).
+[W1014 08:55:03.387204048 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 82968576, total: 3953721344).
+[W1014 08:55:03.406192564 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 82968576, total: 3953721344).
+[W1014 08:55:03.425169267 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 82968576, total: 3953721344).
+[W1014 08:55:03.443147257 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 82968576, total: 3953721344).
+INFO:     127.0.0.1:45410 - "GET /api/documents HTTP/1.1" 200 OK
+[W1014 08:55:03.461253730 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 82968576, total: 3953721344).
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+2026-10-14 08:55:06,883 INFO docling.document_converter: Finished converting document original.pdf in 8.46 sec.
+2026-10-14 08:55:07,023 INFO invoices: doc 6669815f-3813-49c5-8847-bc36bd59f938: semantic parsing via groq
+INFO:     127.0.0.1:38012 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938/pages/1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+2026-10-14 08:55:10,085 INFO httpx2: HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-10-14 08:55:10,103 INFO invoices: doc 6669815f-3813-49c5-8847-bc36bd59f938: parsed
+INFO:     127.0.0.1:45410 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45410 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34932 - "POST /api/documents/6669815f-3813-49c5-8847-bc36bd59f938/validate HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [314880]
+INFO:     Started server process [413578]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8010 (Press CTRL+C to quit)
+INFO:     127.0.0.1:52634 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52646 - "GET / HTTP/1.1" 200 OK
+2026-10-14 09:23:55,558 INFO invoices: doc 6669815f-3813-49c5-8847-bc36bd59f938: deleted
+INFO:     127.0.0.1:44622 - "DELETE /api/documents/6669815f-3813-49c5-8847-bc36bd59f938 HTTP/1.1" 204 No Content
+INFO:     127.0.0.1:44622 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 09:24:02,688 INFO invoices: doc b4478517-e00f-4a42-8701-11e2d91b09f7: uploaded (pdf, 172613 B)
+INFO:     127.0.0.1:54200 - "POST /api/documents HTTP/1.1" 201 Created
+2026-10-14 09:24:02,691 INFO invoices: doc b4478517-e00f-4a42-8701-11e2d91b09f7: running layout/OCR extraction
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/file HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+2026-10-14 09:24:06,035 INFO docling.datamodel.document: detected formats: [<InputFormat.PDF: 'pdf'>]
+2026-10-14 09:24:06,113 INFO docling.document_converter: Going to convert document batch...
+2026-10-14 09:24:06,113 INFO docling.document_converter: Initializing pipeline for StandardPdfPipeline with options hash 08b4419d788bebfed81baa75ffd5c4a9
+2026-10-14 09:24:06,118 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 09:24:06,119 INFO docling.models.factories: Registered picture descriptions: ['picture_description_vlm_engine', 'vlm', 'api']
+2026-10-14 09:24:06,123 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 09:24:06,131 INFO docling.models.factories: Registered ocr engines: ['auto', 'easyocr', 'kserve_v2_ocr', 'nemotron-ocr', 'ocrmac', 'rapidocr', 'tesserocr', 'tesseract']
+2026-10-14 09:24:06,995 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+2026-10-14 09:24:08,886 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 09:24:08,888 INFO docling.models.factories: Registered layout engines: ['layout_object_detection', 'docling_layout_default', 'docling_experimental_table_crops_layout']
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 09:24:09,337 INFO docling.models.inference_engines.object_detection.transformers_engine: Initializing Transformers object-detection engine
+2026-10-14 09:24:09,337 INFO docling.models.inference_engines.common.hf_vision_base: Downloading object-detection model from HuggingFace: docling-project/docling-layout-heron@main
+2026-10-14 09:24:09,337 INFO docling.models.utils.hf_model_download: Fetching model docling-project/docling-layout-heron (revision: main)...
+2026-10-14 09:24:09,602 INFO httpx: HTTP Request: GET https://huggingface.co/api/models/docling-project/docling-layout-heron/revision/main "HTTP/1.1 200 OK"
+2026-10-14 09:24:09,612 INFO docling.models.utils.hf_model_download: Model docling-project/docling-layout-heron already cached at /home/ondejbill/.cache/huggingface/hub/models--docling-project--docling-layout-heron/snapshots/8f39ad3c0b4c58e9c2d2c84a38465abf757272d8
+2026-10-14 09:24:09,613 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+Loading weights:   0%|          | 0/770 [00:00<?, ?it/s]Loading weights: 100%|██████████| 770/770 [00:00<00:00, 12455.80it/s]
+2026-10-14 09:24:10,200 INFO docling.models.inference_engines.object_detection.transformers_engine: Transformers engine ready (device=cuda:0, dtype=torch.float32)
+2026-10-14 09:24:10,205 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 09:24:10,207 INFO docling.models.factories: Registered table structure engines: ['docling_tableformer', 'docling_tableformer_v2', 'granite_vision_table']
+2026-10-14 09:24:10,207 INFO docling.models.utils.hf_model_download: Fetching model docling-project/docling-models (revision: v2.3.0)...
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+2026-10-14 09:24:10,411 INFO httpx: HTTP Request: GET https://huggingface.co/api/models/docling-project/docling-models/revision/v2.3.0 "HTTP/1.1 200 OK"
+2026-10-14 09:24:10,415 INFO docling.models.utils.hf_model_download: Model docling-project/docling-models already cached at /home/ondejbill/.cache/huggingface/hub/models--docling-project--docling-models/snapshots/fc0f2d45e2218ea24bce5045f58a389aed16dc23
+2026-10-14 09:24:10,420 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+2026-10-14 09:24:10,752 INFO docling.pipeline.base_pipeline: Processing document original.pdf
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+[W1014 09:24:11.076063600 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 60358656, total: 3953721344).
+[W1014 09:24:11.140310515 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 66650112, total: 3953721344).
+[W1014 09:24:11.151189721 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 66650112, total: 3953721344).
+[W1014 09:24:11.163404462 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 66650112, total: 3953721344).
+[W1014 09:24:11.174514880 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 66650112, total: 3953721344).
+[W1014 09:24:11.186440052 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 66650112, total: 3953721344).
+[W1014 09:24:11.199587679 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 66650112, total: 3953721344).
+[W1014 09:24:11.210489997 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 66650112, total: 3953721344).
+[W1014 09:24:11.221472818 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 66650112, total: 3953721344).
+[W1014 09:24:11.232826416 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 66650112, total: 3953721344).
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+2026-10-14 09:24:14,595 INFO docling.document_converter: Finished converting document original.pdf in 8.56 sec.
+2026-10-14 09:24:14,807 INFO invoices: doc b4478517-e00f-4a42-8701-11e2d91b09f7: semantic parsing via groq
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/pages/1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+2026-10-14 09:24:18,399 INFO httpx2: HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 400 Bad Request"
+2026-10-14 09:24:18,402 INFO invoices: doc b4478517-e00f-4a42-8701-11e2d91b09f7: failed
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/extract HTTP/1.1" 202 Accepted
+2026-10-14 09:24:23,509 INFO invoices: doc b4478517-e00f-4a42-8701-11e2d91b09f7: semantic parsing via groq
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 09:24:26,061 INFO httpx2: HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-10-14 09:24:26,080 INFO invoices: doc b4478517-e00f-4a42-8701-11e2d91b09f7: parsed
+INFO:     127.0.0.1:54200 - "GET /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54200 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60144 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60160 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60160 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60160 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60160 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38926 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38926 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38926 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38926 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42316 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57296 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53700 - "POST /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53140 - "PUT /api/documents/b4478517-e00f-4a42-8701-11e2d91b09f7/draft HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53140 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53148 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53140 - "GET /api/documents/0203dd6e-0185-4906-949d-edee2fc4b729/pages/1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53148 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [413578]
+INFO:     Started server process [449067]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8010 (Press CTRL+C to quit)
+INFO:     127.0.0.1:59078 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59092 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41866 - "GET / HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:41866 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:41872 - "GET /app.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:41872 - "GET /api/config HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41872 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 09:36:15,258 INFO invoices: doc 0f51fb11-114f-45c4-ae97-d08c6515dac6: uploaded (pdf, 172613 B)
+INFO:     127.0.0.1:37000 - "POST /api/documents HTTP/1.1" 201 Created
+2026-10-14 09:36:15,263 INFO invoices: doc 0f51fb11-114f-45c4-ae97-d08c6515dac6: running layout/OCR extraction
+INFO:     127.0.0.1:37000 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37000 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37000 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6/file HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37000 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37000 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 09:36:18,002 INFO docling.datamodel.document: detected formats: [<InputFormat.PDF: 'pdf'>]
+2026-10-14 09:36:18,102 INFO docling.document_converter: Going to convert document batch...
+2026-10-14 09:36:18,102 INFO docling.document_converter: Initializing pipeline for StandardPdfPipeline with options hash 7f9cf1d1f107f9abdd1637971405b6bb
+2026-10-14 09:36:18,107 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 09:36:18,108 INFO docling.models.factories: Registered picture descriptions: ['picture_description_vlm_engine', 'vlm', 'api']
+2026-10-14 09:36:18,112 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 09:36:18,119 INFO docling.models.factories: Registered ocr engines: ['auto', 'easyocr', 'kserve_v2_ocr', 'nemotron-ocr', 'ocrmac', 'rapidocr', 'tesserocr', 'tesseract']
+INFO:     127.0.0.1:37000 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+2026-10-14 09:36:19,298 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+INFO:     127.0.0.1:37000 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37000 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37000 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44940 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 09:36:21,639 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 09:36:21,641 INFO docling.models.factories: Registered layout engines: ['layout_object_detection', 'docling_layout_default', 'docling_experimental_table_crops_layout']
+2026-10-14 09:36:22,038 INFO docling.models.inference_engines.object_detection.transformers_engine: Initializing Transformers object-detection engine
+2026-10-14 09:36:22,039 INFO docling.models.inference_engines.common.hf_vision_base: Downloading object-detection model from HuggingFace: docling-project/docling-layout-heron@main
+2026-10-14 09:36:22,039 INFO docling.models.utils.hf_model_download: Fetching model docling-project/docling-layout-heron (revision: main)...
+2026-10-14 09:36:22,307 INFO httpx: HTTP Request: GET https://huggingface.co/api/models/docling-project/docling-layout-heron/revision/main "HTTP/1.1 200 OK"
+2026-10-14 09:36:22,310 INFO docling.models.utils.hf_model_download: Model docling-project/docling-layout-heron already cached at /home/ondejbill/.cache/huggingface/hub/models--docling-project--docling-layout-heron/snapshots/8f39ad3c0b4c58e9c2d2c84a38465abf757272d8
+2026-10-14 09:36:22,310 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+Loading weights:   0%|          | 0/770 [00:00<?, ?it/s]Loading weights: 100%|██████████| 770/770 [00:00<00:00, 10949.66it/s]
+2026-10-14 09:36:22,815 INFO docling.models.inference_engines.object_detection.transformers_engine: Transformers engine ready (device=cuda:0, dtype=torch.float32)
+2026-10-14 09:36:22,824 INFO docling.models.factories.base_factory: Loading plugin 'docling_defaults'
+2026-10-14 09:36:22,826 INFO docling.models.factories: Registered table structure engines: ['docling_tableformer', 'docling_tableformer_v2', 'granite_vision_table']
+2026-10-14 09:36:22,826 INFO docling.models.utils.hf_model_download: Fetching model docling-project/docling-models (revision: v2.3.0)...
+2026-10-14 09:36:22,977 INFO httpx: HTTP Request: GET https://huggingface.co/api/models/docling-project/docling-models/revision/v2.3.0 "HTTP/1.1 200 OK"
+2026-10-14 09:36:22,984 INFO docling.models.utils.hf_model_download: Model docling-project/docling-models already cached at /home/ondejbill/.cache/huggingface/hub/models--docling-project--docling-models/snapshots/fc0f2d45e2218ea24bce5045f58a389aed16dc23
+2026-10-14 09:36:22,999 INFO docling.utils.accelerator_utils: Accelerator device: 'cuda:0'
+INFO:     127.0.0.1:44940 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+2026-10-14 09:36:23,455 INFO docling.pipeline.base_pipeline: Processing document original.pdf
+INFO:     127.0.0.1:44940 - "GET /api/documents HTTP/1.1" 200 OK
+[W1014 09:36:24.851589826 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 62390272, total: 3953721344).
+[W1014 09:36:24.914477335 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 47710208, total: 3953721344).
+[W1014 09:36:24.933247977 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 47710208, total: 3953721344).
+[W1014 09:36:24.951240194 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 47710208, total: 3953721344).
+[W1014 09:36:24.969247291 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 47710208, total: 3953721344).
+[W1014 09:36:24.987262438 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 47710208, total: 3953721344).
+[W1014 09:36:24.004383872 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 47710208, total: 3953721344).
+INFO:     127.0.0.1:44940 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+[W1014 09:36:24.023313601 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 48955392, total: 3953721344).
+[W1014 09:36:24.042234730 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 48955392, total: 3953721344).
+[W1014 09:36:24.059431090 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 48955392, total: 3953721344).
+INFO:     127.0.0.1:44940 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44940 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+2026-10-14 09:36:27,285 INFO docling.document_converter: Finished converting document original.pdf in 9.28 sec.
+2026-10-14 09:36:27,489 INFO invoices: doc 0f51fb11-114f-45c4-ae97-d08c6515dac6: semantic parsing via groq
+INFO:     127.0.0.1:44940 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44940 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6/pages/1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44940 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44940 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44940 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44940 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44940 - "GET /api/documents HTTP/1.1" 200 OK
+2026-10-14 09:36:31,879 INFO httpx2: HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-10-14 09:36:31,905 INFO invoices: doc 0f51fb11-114f-45c4-ae97-d08c6515dac6: parsed
+INFO:     127.0.0.1:44940 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44940 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46310 - "POST /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6/validate HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33302 - "GET /style.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:33302 - "GET /.well-known/appspecific/com.chrome.devtools.json HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:54982 - "POST /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6/extract HTTP/1.1" 202 Accepted
+2026-10-14 09:37:07,092 INFO invoices: doc 0f51fb11-114f-45c4-ae97-d08c6515dac6: semantic parsing via groq
+INFO:     127.0.0.1:54982 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54982 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54982 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54982 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54982 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+2026-10-14 09:37:10,287 INFO httpx2: HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-10-14 09:37:10,300 INFO invoices: doc 0f51fb11-114f-45c4-ae97-d08c6515dac6: parsed
+INFO:     127.0.0.1:54982 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54982 - "GET /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54982 - "GET /api/documents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47752 - "POST /api/documents/0f51fb11-114f-45c4-ae97-d08c6515dac6/validate HTTP/1.1" 200 OK

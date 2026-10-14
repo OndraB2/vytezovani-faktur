@@ -133,4 +133,5 @@ def test_groq_never_requests_logprobs(monkeypatch):
     monkeypatch.setattr(p.client.chat.completions, "parse", fake_create)
     raw = p.extract("text")
     assert "logprobs" not in sent and sent["response_format"] is InvoiceLLM
+    assert sent["max_completion_tokens"] >= 8192  # room for gpt-oss reasoning before the JSON
     assert raw.invoice.supplier_ico == "12345679" and raw.logprobs == []
